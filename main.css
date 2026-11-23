@@ -172,6 +172,8 @@ header {
     background-color: white;
     z-index: 10;
     filter: blur(45px);
+    /* Only a backdrop for the header: what lies under it can still be clicked */
+    pointer-events: none;
 }
 
 .btnIndexPage {
@@ -474,112 +476,82 @@ footer {
     transform: scale(1.06);
 }
 
-#fullScreenBtn {
+/* Turning preview of the graph, which leads to the Explore page (drawn by scriptDR.js) */
+.explore-preview {
+    position: relative;
+    height: clamp(360px, 42vw, 620px);
+    margin: 12rem 0 0;
+    border: 1px solid rgba(30, 100, 160, 0.25);
+    border-radius: 25px;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 45%, #ffffff 0%, #f5f7fa 100%);
+}
+
+.explore-preview canvas {
     display: block;
-    width: fit-content;
-    max-width: 100%;
-    margin: 12rem auto 1.5rem;
+    width: 100%;
+    height: 100%;
     cursor: pointer;
 }
 
-.webvowl {
-    display: block;
-    position: relative;
-    /* Wide screens: half as tall as wide (415px = main's 2 x 200px side padding + scrollbar),
-       but still fitting below the fixed header and its blurred background (~260px) */
-    height: clamp(700px, (100vw - 415px) / 2, 100vh - 280px);
-    border: 1px solid #202020;
-    border-radius: 25px;
-    touch-action: none;
+.explore-preview-action {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 1.5rem;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
 }
 
-/* WebVOWL (cross-origin iframe) never cancels touch panning, so dragging inside the graph
-   scrolled the page. overscroll-behavior only stops that scroll chain on a container that
-   can scroll, hence the extra 1px of scrollable space created by ::after. */
-@media (pointer: coarse) {
-    .webvowl-frame {
-        position: relative;
-        padding-top: 1px;
-        overflow-x: hidden;
-        overflow-y: auto;
-        overscroll-behavior: none;
-        scrollbar-width: none;
-    }
-
-    .webvowl-frame::-webkit-scrollbar {
-        display: none;
-    }
-
-    .webvowl-frame::after {
-        content: "";
-        position: absolute;
-        top: 100%;
-        width: 1px;
-        height: 1px;
-    }
-
-    /* The wrapper clips: the iframe, border included, must match its width so sideways
-       drags can't shift it and hide the left or right border */
-    .webvowl {
-        box-sizing: border-box;
-    }
-}
-
-/* Full screen enlarges the page's own iframe; :fullscreen is added on top where the browser allows it */
-.webvowl-frame.is-fullscreen {
-    position: fixed;
-    inset: 0;
-    z-index: 10000;
+/* White under the gradient: the graph must not show through the button */
+.explore-preview-action .btnIndexPage,
+.explore-preview-action .btnIndexPage:hover {
     margin: 0;
-    background: #fff;
+    background-color: #fff;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+    pointer-events: auto;
 }
 
-.webvowl-frame.is-fullscreen .webvowl {
-    width: 100%;
-    height: 100%;
-    border: 0;
-    border-radius: 0;
+.webvowl-link {
+    display: block;
+    width: fit-content;
+    margin: 1rem auto 0;
+    font-size: 1.1rem;
+    color: #e31e43;
+    text-decoration: underline;
 }
 
-/* Touch screens keep the 1px of scroll from above, but taken by the iframe instead of the
-   padding, so no background line shows at the top or bottom while dragging */
-@media (pointer: coarse) {
-    .webvowl-frame.is-fullscreen {
-        padding-top: 0;
-    }
-
-    .webvowl-frame.is-fullscreen .webvowl {
-        height: calc(100% + 1px);
-    }
+/* Explore page: the graph (explore/viewer.html) in a frame, wider than the text column */
+.Exploretit {
+    font-size: 3em;
+    width: auto;
+    top: 0px;
 }
 
-html.webvowl-fullscreen-open {
+.explore-frame {
+    align-self: center;
+    width: min(100vw - 4rem, 1500px);
+    /* Fits under the fixed header and its blurred background (~260px), as the WebVOWL frame did */
+    height: clamp(480px, 100vh - 290px, 1000px);
+    /* Below the title, which .tit moves down by 16em */
+    margin-top: 20em;
+    border: 1px solid rgba(30, 100, 160, 0.25);
+    border-radius: 25px;
     overflow: hidden;
 }
 
-.close-button{
-    display: none;
-    position: absolute;
-    top: 10px;
-    right: 20px;
-    font-size: 24px;
-    font-weight: bold;
-    color: white;
-    background: red;
-    border: none;
-    border-radius: 15px;
-    padding: 10px;
-    cursor: pointer;
-    z-index: 10001;
-    width: 2em;
-}
-
-.webvowl-frame.is-fullscreen .close-button {
+.explore-frame iframe {
     display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
 }
 
-.close-button:hover{
-    transform: scale(1.1);
+/* The footer follows the frame instead of being moved 60em further down */
+body:has(.explore-frame) footer {
+    bottom: 0;
+    margin-top: 6em;
 }
 
 .infosss {
@@ -1287,7 +1259,9 @@ span.inline-list{
     .bigintro { max-width: none; padding-left: 0; }
     .map { margin-bottom: 0; }
     .mappng { margin-top: 1.5rem; }
-    #fullScreenBtn { margin: 2rem auto 0.75rem; }
+    .explore-preview { margin-top: 2rem; height: clamp(300px, 60vw, 520px); }
+    .explore-frame { width: 100%; height: clamp(420px, 75vh, 800px); height: clamp(420px, 75svh, 800px); margin-top: 0.5rem; }
+    body:has(.explore-frame) footer { margin-top: 3rem; }
 
     .infos { column-gap: 2rem; }
     .infos ul { padding-left: 1em; }
@@ -1314,8 +1288,6 @@ span.inline-list{
     .Intro { margin-bottom: 1rem; }
     .Bintro, .bigintro { margin: 0; }
     .Bintro li + li { margin-top: 1.5rem; }
-    /* At least 240px: in a short window (e.g. with DevTools open) WebVOWL would otherwise get a negative height */
-    .webvowl { height: clamp(240px, 70vh, 700px); height: clamp(240px, 70svh, 700px); }
     @media (hover: none) {
         .mappng:hover { transform: none; }
         .h2his:hover { letter-spacing: 0.6rem; }
@@ -1365,6 +1337,8 @@ span.inline-list{
     nav { font-size: 1.1em; gap: 0.4rem 1rem; }
     .head { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.25rem; padding: 0 0.5rem; box-sizing: border-box; font-size: 1rem; }
     .head a.ab { padding: 0 0.25rem; text-align: center; }
+    /* A last link alone on its row is centred */
+    .head > :last-child:nth-child(3n + 1) { grid-column: 1 / -1; }
     .divlobes { display: flex; }
     .divlobes a.Lobes { flex: 1; }
     .foot a { padding: 0 0.4rem; }
@@ -1382,7 +1356,6 @@ span.inline-list{
     .Intro, .Map { font-size: 2rem; }
     .pindex { font-size: 1.05rem; }
     .mappng { width: 100%; }
-    .webvowl { height: max(240px, 60vh); height: max(240px, 60svh); }
 
     .infos { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-flow: row; }
     .metaa { font-size: 160%; }

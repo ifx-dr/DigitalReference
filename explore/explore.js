@@ -1,0 +1,2031 @@
+/* Graph of the Explore page of the Digital Reference website
+   (explore/viewer.html, which explore.html shows in a frame).
+
+   The viewer comes from the self-contained page exported by the Digital
+   Reference Observatory. Its French names and comments are kept so that it
+   can be compared with later exports; what the website adds or changes is
+   marked "DR site". The graph comes from explore/scene.js, which
+   explore/update_scene.py refreshes from a new export. */
+
+/* DR site: the graph is a file of its own, shared with the preview on the
+   home page, instead of a block inside the page. It is a script that sets
+   window.DR_SCENE, run just before this one, so that the page also works
+   when it is opened from the disk (browsers do not let such a page fetch a
+   file, but they run its scripts). */
+const etat = document.getElementById("etat");
+const S = window.DR_SCENE;
+if (!S) {
+  etat.textContent = "The graph could not be loaded. Please reload the page.";
+  etat.classList.add("erreur");
+  throw new Error("explore/scene.js did not load");
+}
+etat.remove();
+/* DR site: the words of the page, in English (the export carries them in a
+   "mots" block). */
+const M = {
+  lang: "en",
+  zeroSingulier: false,
+  mots: {
+    noMatch: "No class by that name",
+    fullscreen: "Full screen",
+    fullscreenExit: "Exit full screen",
+    pin: "Pin",
+    unpin: "Unpin",
+    pinHint: "Keep this class where it is",
+    unpinHint: "Hand this class back to the simulation",
+    importedFrom: "imported from {source}",
+    firstN: "The first {n}:",
+    help2d: "Drag to pan · scroll to zoom · drag or click a class",
+    help3d: "Right-click to rotate · left-click to pan · scroll to zoom · click a class",
+    pins_one: "{n} pinned",
+    pins_other: "{n} pinned",
+    instances_one: "{n} individual",
+    instances_other: "{n} individuals",
+    attributes_one: "{n} attribute",
+    attributes_other: "{n} attributes",
+    relations_one: "{n} relation",
+    relations_other: "{n} relations",
+    offPage_one: "and {n} relation to classes not on this page",
+    offPage_other: "and {n} relations to classes not on this page",
+    classes_one: "{n} class",
+    classes_other: "{n} classes",
+  },
+};
+function dire(cle, vars) {
+  const modele = M.mots[cle] || cle;
+  return vars ? modele.replace(/\{(\w+)\}/g, (tout, nom) => (nom in vars ? String(vars[nom]) : tout)) : modele;
+}
+/* Le pluriel suit la règle de la langue, recopiée de l'application : le
+   français garde le singulier à zéro (« 0 épingle »), l'anglais et
+   l'allemand non. Le paramètre ne s'appelle pas « n » : le banc prend
+   tout ce qui se lit sur une variable de ce nom pour un champ de nœud. */
+function direN(base, combien) {
+  const un = combien === 1 || (combien === 0 && M.zeroSingulier);
+  return dire(base + (un ? "_one" : "_other"), { n: combien.toLocaleString(M.lang) });
+}
+const parId = new Map(S.noeuds.map((n) => [n.id, n]));
+const hote = document.getElementById("toile");
+const couche = document.getElementById("noms");
+
+const panneau = document.getElementById("fiche");
+const corps = document.getElementById("fiche-corps");
+
+/* Les arêtes sont redonnées PAR IDENTIFIANT à chaque montage : les deux
+   moteurs remplacent source et target par les objets nœuds, et rendre à
+   l'autre un lien déjà résolu par le premier finit mal. */
+const liensBruts = S.liens.map((l) => Object.assign({}, l, {
+  source: typeof l.source === "object" ? l.source.id : l.source,
+  target: typeof l.target === "object" ? l.target.id : l.target,
+}));
+
+/* ==================================================================
+   LES DEUX THÈMES.
+
+   Une page déposée dans un site sombre doit pouvoir passer en sombre.
+   Un thème n'est pas qu'un fond : l'encre des noms, celle des relations,
+   le halo qui les détoure et la PALETTE des classes changent ensemble —
+   une teinte catégorielle faite pour du papier se noie sur du noir.
+
+   Rien n'est recalculé ici : les deux jeux sont arrivés tout faits dans
+   la scène (l'application est seule à savoir comment elle colore, et
+   emporter sa palette aurait fait deux vérités). Le second peut manquer
+   — une vieille page, une figure sans palette : l'interrupteur
+   disparaît alors, plutôt que de mener à une page illisible.
+
+   Le CSS, lui, ne connaît que des variables : basculer revient à poser
+   un attribut sur la racine, et tout le décor suit d'un coup. ======== */
+const THEME_A = {
+  fond: S.fond, sombre: S.sombre, encre: S.encre,
+  encreLien: S.encreLien, halo: S.halo, second: false,
+};
+const THEME_B = S.autre
+  ? {
+      fond: S.autre.fond, sombre: S.autre.sombre, encre: S.autre.encre,
+      encreLien: S.autre.encreLien, halo: S.autre.halo, second: true,
+    }
+  : null;
+var TH = THEME_A;
+/* La couleur d'un nœud ou d'un trait DANS LE THÈME COURANT. Les objets
+   portent celle du thème d'origine et, s'il a été emporté, celle de
+   l'autre ; à défaut on garde la première — une teinte un peu fausse
+   vaut mieux qu'un disque invisible. */
+const couleurN = (n) => (TH.second && n.couleur2 ? n.couleur2 : n.couleur);
+const couleurL = (l) => (TH.second && l.couleur2 ? l.couleur2 : l.couleur);
+
+/* ==================================================================
+   CE QUE LA SÉLECTION ÉTEINT.
+
+   Choisir une classe, dans l'application, voile tout ce qui ne la touche
+   pas : c'est ce qui rend une sélection lisible au milieu de mille
+   disques, et sans cela la fiche parle d'une classe qu'on ne retrouve
+   pas dans le nuage. La page exportée fait de même, à la même opacité.
+
+   Le voisinage est calculé UNE fois : à chaque image, la question « ce
+   nœud touche-t-il le choisi ? » se pose autant de fois qu'il y a de
+   disques. ========================================================= */
+const voisinage = new Map();
+for (const l of liensBruts) {
+  if (!voisinage.has(l.source)) voisinage.set(l.source, new Set());
+  if (!voisinage.has(l.target)) voisinage.set(l.target, new Set());
+  voisinage.get(l.source).add(l.target);
+  voisinage.get(l.target).add(l.source);
+}
+const OPACITE_VOILE = 0.14;
+/* DR site: the lobe or module chosen in the left panel, as
+   { type: "lobe" | "module", name, members: Set of class ids }. Without a
+   class chosen, it dims every class outside it, and every relation that
+   does not stay inside it. */
+let selectedGroup = null;
+/* DR site: whether the right panel shows the chosen lobe or module (and not a class). */
+let groupCardShown = false;
+function voiléN(id) {
+  if (!choisi) return selectedGroup ? !selectedGroup.members.has(id) : false;
+  if (id === choisi) return false;
+  const v = voisinage.get(choisi);
+  return !(v && v.has(id));
+}
+function voiléL(l) {
+  const a = typeof l.source === "object" ? l.source.id : l.source;
+  const b = typeof l.target === "object" ? l.target.id : l.target;
+  if (!choisi) return selectedGroup ? !(selectedGroup.members.has(a) && selectedGroup.members.has(b)) : false;
+  return a !== choisi && b !== choisi;
+}
+
+/* ==================================================================
+   LES ÉPINGLES, LE TEMPS DE LA PAGE.
+
+   Épingler, c'est dire « celle-ci reste là » : on écarte le voisinage
+   pour lire un amas, et l'on veut que ce qu'on vient de dégager ne soit
+   pas ravalé par la simulation dès qu'on lâche.
+
+   La mémoire ne va pas plus loin que l'onglet : pas de stockage, pas de
+   fichier réécrit — recharger rend la page telle qu'elle a été envoyée.
+   C'est voulu, et c'est ce qui permet d'essayer sans rien abîmer.
+
+   Les positions FIXÉES sont posées sur les objets nœuds eux-mêmes, qui
+   survivent au changement de vue : une classe épinglée à plat l'est
+   encore en volume. ================================================ */
+const épinglés = new Set();
+function basculerÉpingle(id) {
+  const n = parId.get(id);
+  if (!n) return;
+  if (épinglés.has(id)) {
+    épinglés.delete(id);
+    n.fx = null; n.fy = null; n.fz = null;
+    donnerDeLEnergie(2000); // le voisinage se referme sur la place libérée
+  } else {
+    épinglés.add(id);
+    n.fx = n.x; n.fy = n.y; n.fz = n.z;
+  }
+  majÉpingles();
+}
+/* À l'ouverture d'une vue : ce qui était épinglé le reste, à la place
+   qu'il occupe MAINTENANT (et non celle d'alors : entre-temps la
+   physique a pu tourner). */
+function reposerLesÉpingles() {
+  for (const id of épinglés) {
+    const n = parId.get(id);
+    if (!n) continue;
+    n.fx = n.x; n.fy = n.y; n.fz = n.z;
+  }
+}
+
+/* ==================================================================
+   LA FICHE D'UNE CLASSE.
+
+   Une page où l'on ne peut que regarder n'est qu'une image qui bouge.
+   Dans l'application, cliquer une classe ouvre un panneau : son nom
+   court, son module, sa définition, ses attributs, ses voisines — et
+   c'est là qu'on APPREND quelque chose. La page exportée porte le même
+   panneau, avec les mêmes données, emportées dans la scène.
+
+   TOUT EST ÉCRIT PAR textContent, jamais par innerHTML : ce qui
+   s'affiche ici sort d'une ontologie, c'est-à-dire d'un fichier que
+   quelqu'un d'autre a écrit. Une définition contenant une balise doit
+   se lire comme du texte, et non s'exécuter chez le destinataire de la
+   page.
+
+   La classe ouverte est retenue AU-DESSUS des deux vues : on garde sa
+   fiche en basculant de 2D en 3D, comme dans l'application. ========= */
+var choisi = null;
+
+function bloc(balise, classe, texte) {
+  const el = document.createElement(balise);
+  if (classe) el.className = classe;
+  if (texte !== undefined && texte !== null) el.textContent = texte;
+  return el;
+}
+
+/* Les voisines se lisent sur les arêtes BRUTES : leurs extrémités y sont
+   encore des identifiants, quelle que soit la vue montée — les deux
+   moteurs remplacent les leurs par des objets. */
+const PLAFOND_VOISINES = 80;
+function voisinesDe(id) {
+  const out = [];
+  for (const l of liensBruts) {
+    if (l.source === id) out.push({ sortant: true, rel: l.rel || "", autre: l.target });
+    else if (l.target === id) out.push({ sortant: false, rel: l.rel || "", autre: l.source });
+  }
+  /* Rangées par relation puis par nom, et plafonnées à quatre-vingts :
+     les deux règles du panneau de l'application. Un pôle d'ontologie en
+     porte trois cents, et une liste de trois cents boutons n'est pas une
+     fiche — c'est un mur qu'on referme. */
+  const nom = (v) => { const o = parId.get(v.autre); return o ? o.label : v.autre; };
+  out.sort((a, b) => a.rel.localeCompare(b.rel) || nom(a).localeCompare(nom(b)));
+  return out;
+}
+
+function rhabillerTout() {
+  if (vue && vue.rhabiller) vue.rhabiller();
+}
+
+function montrerFiche(id) {
+  const n = id ? parId.get(id) : null;
+  choisi = n ? id : null;
+  rhabillerTout();
+  if (!n) {
+    /* DR site: closing a class comes back to the chosen lobe or module. */
+    if (!selectedGroup) panneau.hidden = true;
+    else if (!groupCardShown) showGroupCard();
+    return;
+  }
+  groupCardShown = false;
+
+  corps.textContent = "";
+  corps.appendChild(bloc("h2", null, n.label));
+  if (n.curie) {
+    const c = bloc("div", "curie", n.curie);
+    c.title = n.id; // l'identifiant entier, au survol
+    corps.appendChild(c);
+  }
+  if (n.module || (n.lobes && n.lobes.length)) {
+    const rang = bloc("div", "badges");
+    /* DR site: the module and the lobes are buttons that choose them. */
+    if (n.module) {
+      const b = groupBadge("module", n.module);
+      const pastille = bloc("span", "pastille");
+      pastille.style.background = n.couleurModule || n.couleur;
+      b.appendChild(pastille);
+      b.appendChild(document.createTextNode(n.module));
+      rang.appendChild(b);
+    }
+    for (const lo of n.lobes || []) {
+      const b = groupBadge("lobe", lo);
+      b.appendChild(document.createTextNode(lo));
+      rang.appendChild(b);
+    }
+    corps.appendChild(rang);
+  }
+  /* D'OÙ elle vient et COMBIEN de choses elle décrit : deux faits que le
+     panneau de l'application porte dans ses données et qui changent la
+     lecture d'une classe — une classe importée n'est pas du projet, une
+     classe à trois cents individus n'est pas une idée abstraite. */
+  if (n.provenance || n.instances) {
+    const rang2 = bloc("div", "badges");
+    if (n.provenance) rang2.appendChild(bloc("span", "badge", dire("importedFrom", { source: n.provenance })));
+    if (n.instances) rang2.appendChild(bloc("span", "badge", direN("instances", n.instances)));
+    corps.appendChild(rang2);
+  }
+  if (n.commentaire) corps.appendChild(bloc("p", "def", n.commentaire));
+
+  if (n.attributs && n.attributs.length) {
+    corps.appendChild(bloc("h4", null, direN("attributes", n.attributs.length)));
+    const table = bloc("table", "attrs");
+    const tbody = document.createElement("tbody");
+    for (const a of n.attributs) {
+      const tr = document.createElement("tr");
+      tr.appendChild(bloc("td", null, a[0]));
+      tr.appendChild(bloc("td", "portee", a[1] || ""));
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    corps.appendChild(table);
+  }
+
+  const voisines = voisinesDe(id);
+  if (voisines.length) {
+    corps.appendChild(bloc("h4", null, direN("relations", voisines.length)));
+    /* Ce que la page NE porte PAS. Une classe peut tenir tout un pan de
+       l'ontologie et paraître isolée ici, faute d'avoir épinglé ses
+       voisines : le dire coûte une ligne et évite le contresens. */
+    if (n.horsPage) {
+      corps.appendChild(
+        bloc("p", "coupe", direN("offPage", n.horsPage))
+      );
+    }
+    if (voisines.length > PLAFOND_VOISINES) {
+      corps.appendChild(bloc("p", "coupe", dire("firstN", { n: PLAFOND_VOISINES })));
+    }
+    for (const v of voisines.slice(0, PLAFOND_VOISINES)) {
+      const b = bloc("button", "voisine");
+      b.type = "button";
+      /* L'espace est DANS le span, comme dans l'application : deux
+         éléments collés faisaient lire « ←produit » d'un seul mot. */
+      b.appendChild(bloc("span", "voisine-rel", (v.sortant ? "→ " : "← ") + (v.rel || "") + " "));
+      const autre = parId.get(v.autre);
+      b.appendChild(document.createTextNode(autre ? autre.label : v.autre));
+      b.addEventListener("click", () => { montrerFiche(v.autre); viserChoisi(); });
+      corps.appendChild(b);
+    }
+  }
+
+  /* ÉPINGLER : le seul geste de la page qui change le graphe plutôt que
+     la vue. Il est ici, au bas de la fiche, parce qu'il porte sur la
+     classe dont on vient de lire le nom — et non sous le pointeur, où il
+     aurait fallu deviner ce qu'on tenait. */
+  const actions = bloc("div", "fiche-actions");
+  const bÉpingle = bloc("button", "epingler");
+  bÉpingle.type = "button";
+  bÉpingle.addEventListener("click", () => { basculerÉpingle(id); écrireÉtatÉpingle(bÉpingle, id); });
+  écrireÉtatÉpingle(bÉpingle, id);
+  actions.appendChild(bÉpingle);
+  corps.appendChild(actions);
+
+  panneau.hidden = false;
+  panneau.scrollTop = 0;
+}
+
+function écrireÉtatÉpingle(bouton, id) {
+  const posée = épinglés.has(id);
+  bouton.textContent = "📌 " + dire(posée ? "unpin" : "pin");
+  bouton.classList.toggle("posee", posée);
+  bouton.title = dire(posée ? "unpinHint" : "pinHint");
+}
+
+/* Ce que les épingles changent AILLEURS que dans la fiche : le compteur
+   du pied, et les anneaux dans le nuage (chaque vue sait poser les
+   siens). */
+function majÉpingles() {
+  const n = épinglés.size;
+  const coin = document.getElementById("epingles");
+  if (coin) {
+    coin.hidden = n === 0;
+    const nb = document.getElementById("epingles-nb");
+    if (nb) nb.textContent = "📌 " + direN("pins", n);
+  }
+  if (vue && vue.majÉpingles) vue.majÉpingles();
+}
+
+/* Amener la classe ouverte sous les yeux — la vue montée sait comment,
+   l'une en déplaçant son repère, l'autre sa caméra. */
+function viserChoisi() {
+  const n = choisi ? parId.get(choisi) : null;
+  if (n && vue && vue.viser) vue.viser(n);
+}
+
+/* DR site: the cross and Escape close the class first, then the lobe or
+   module. Escape in the search field only empties the field. */
+function fermerLaFiche() {
+  if (choisi) montrerFiche(null);
+  else if (selectedGroup) selectGroup(null);
+}
+document.getElementById("fiche-x").addEventListener("click", fermerLaFiche);
+document.addEventListener("keydown", (ev) => {
+  if (ev.key !== "Escape" || (ev.target.closest && ev.target.closest("#recherche"))) return;
+  if (choisi || selectedGroup) fermerLaFiche();
+});
+
+/* ==================================================================
+   DR site: CHOOSING A LOBE OR A MODULE.
+
+   The left panel lists the lobes and the modules of the classes. Choosing
+   one dims the rest of the graph and frames it; the right panel describes
+   it and lists its classes, which are named in the graph as far as there
+   is room (cf. WHICH NAMES TO WRITE). ============================== */
+const groupsByType = { lobe: new Map(), module: new Map() };
+for (const n of S.noeuds) {
+  for (const name of n.lobes || []) addToGroup("lobe", name, n);
+  if (n.module) addToGroup("module", n.module, n);
+}
+function addToGroup(type, name, n) {
+  let group = groupsByType[type].get(name);
+  if (!group) {
+    group = { type, name, members: new Set(), colourCounts: new Map() };
+    groupsByType[type].set(name, group);
+  }
+  group.members.add(n.id);
+  /* A class has the colour of its first lobe, which is therefore the
+     colour of that lobe. Modules have a colour of their own. */
+  let colours = null;
+  if (type === "module") colours = [n.couleurModule || n.couleur, n.couleurModule || n.couleur];
+  else if (n.lobes[0] === name) colours = [n.couleur, n.couleur2 || n.couleur];
+  if (colours) {
+    const key = colours.join("|");
+    group.colourCounts.set(key, (group.colourCounts.get(key) || 0) + 1);
+  }
+}
+for (const groups of Object.values(groupsByType)) {
+  for (const group of groups.values()) {
+    let best = null;
+    for (const [key, count] of group.colourCounts) if (!best || count > best[1]) best = [key, count];
+    [group.colour, group.colour2] = best ? best[0].split("|") : ["#898781", "#898781"];
+    delete group.colourCounts;
+    /* Each lobe is also a class of the Digital Reference ("Cloud Lobe"),
+       which carries its definition. */
+    if (group.type === "lobe") {
+      const lobeClass = S.noeuds.find((n) => n.label === group.name + " Lobe");
+      group.classId = lobeClass ? lobeClass.id : null;
+    }
+  }
+}
+const groupColour = (group) => (TH.second ? group.colour2 : group.colour);
+
+const groupPanel = document.getElementById("groupes");
+const groupHead = document.getElementById("groupes-tete");
+const groupBody = document.getElementById("groupes-corps");
+const groupList = document.getElementById("groupes-liste");
+const groupTypeButtons = document.querySelectorAll("#groupes-types button");
+const narrowScreen = window.matchMedia("(max-width: 640px)");
+let listedType = "lobe";
+
+function renderGroupList() {
+  groupList.textContent = "";
+  const groups = Array.from(groupsByType[listedType].values())
+    .sort((a, b) => a.name.localeCompare(b.name, M.lang, { sensitivity: "base" }));
+  for (const group of groups) {
+    const b = bloc("button", "groupe");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(group === selectedGroup));
+    const pastille = bloc("span", "pastille");
+    pastille.style.background = groupColour(group);
+    b.appendChild(pastille);
+    b.appendChild(bloc("span", "g-nom", group.name));
+    b.appendChild(bloc("span", "g-nb", group.members.size.toLocaleString(M.lang)));
+    b.addEventListener("click", () => selectGroup(group === selectedGroup ? null : group));
+    const li = document.createElement("li");
+    li.appendChild(b);
+    groupList.appendChild(li);
+  }
+  for (const t of groupTypeButtons) t.setAttribute("aria-pressed", String(t.dataset.type === listedType));
+}
+for (const t of groupTypeButtons) {
+  t.addEventListener("click", () => { listedType = t.dataset.type; renderGroupList(); });
+}
+function openGroupPanel(open) {
+  groupBody.hidden = !open;
+  groupHead.setAttribute("aria-expanded", String(open));
+  groupHead.querySelector(".fleche").textContent = open ? "▾" : "▸";
+}
+groupHead.addEventListener("click", () => openGroupPanel(groupBody.hidden));
+openGroupPanel(!narrowScreen.matches);
+renderGroupList();
+
+/* The module and lobe badges of a class card. */
+function groupBadge(type, name) {
+  const b = bloc("button", "badge");
+  b.type = "button";
+  b.title = "Show the " + name + " " + type;
+  b.addEventListener("click", () => selectGroup(groupsByType[type].get(name)));
+  return b;
+}
+
+function selectGroup(group) {
+  selectedGroup = group || null;
+  choisi = null;
+  groupCardShown = false;
+  rhabillerTout();
+  renderGroupList();
+  if (!selectedGroup) {
+    panneau.hidden = true;
+    if (vue) vue.cadrer();
+    return;
+  }
+  showGroupCard();
+  // On a phone the list would hide the graph it has just changed.
+  if (narrowScreen.matches) openGroupPanel(false);
+  frameGroup(800);
+}
+
+function showGroupCard() {
+  const group = selectedGroup;
+  corps.textContent = "";
+  corps.appendChild(bloc("h2", null, group.name));
+  const rang = bloc("div", "badges");
+  const genre = bloc("span", "badge");
+  const pastille = bloc("span", "pastille");
+  pastille.style.background = groupColour(group);
+  genre.appendChild(pastille);
+  genre.appendChild(document.createTextNode(group.type === "lobe" ? "Lobe" : "Module"));
+  rang.appendChild(genre);
+  corps.appendChild(rang);
+
+  if (group.type === "lobe") {
+    const lobeClass = group.classId ? parId.get(group.classId) : null;
+    if (lobeClass && lobeClass.commentaire) corps.appendChild(bloc("p", "def", lobeClass.commentaire));
+    const actions = bloc("div", "fiche-actions");
+    if (lobeClass) {
+      const ouvrir = bloc("button", "epingler", "Open the " + lobeClass.label + " class");
+      ouvrir.type = "button";
+      ouvrir.addEventListener("click", () => { montrerFiche(lobeClass.id); viserChoisi(); });
+      actions.appendChild(ouvrir);
+    }
+    const plus = bloc("a", "en-savoir", "About this lobe ↗");
+    plus.href = "../lobes.html#" + group.name.replace(/\s/g, "_") + "_Lobe";
+    plus.target = "_blank";
+    plus.rel = "noopener";
+    actions.appendChild(plus);
+    corps.appendChild(actions);
+  }
+
+  corps.appendChild(bloc("h4", null, direN("classes", group.members.size)));
+  const classes = Array.from(group.members, (id) => parId.get(id))
+    .sort((a, b) => a.label.localeCompare(b.label, M.lang, { sensitivity: "base" }));
+  for (const n of classes) {
+    const b = bloc("button", "voisine");
+    b.type = "button";
+    const p = bloc("span", "pastille");
+    p.style.background = couleurN(n);
+    b.appendChild(p);
+    b.appendChild(document.createTextNode(n.label));
+    b.addEventListener("click", () => { montrerFiche(n.id); viserChoisi(); });
+    corps.appendChild(b);
+  }
+  panneau.hidden = false;
+  panneau.scrollTop = 0;
+  groupCardShown = true;
+}
+
+/* The part of the graph the panels leave free: on a wide screen the list
+   on the left and the card on the right, on a phone the card at the
+   bottom. The chosen group is framed in it. */
+function freeMargins() {
+  const cadre = hote.getBoundingClientRect();
+  const margins = { left: 0, right: 0, bottom: 0 };
+  if (!panneau.hidden) {
+    const p = panneau.getBoundingClientRect();
+    if (narrowScreen.matches) margins.bottom = Math.max(0, cadre.bottom - p.top);
+    else margins.right = Math.max(0, cadre.right - p.left);
+  }
+  if (!groupBody.hidden && !narrowScreen.matches) {
+    margins.left = Math.max(0, groupPanel.getBoundingClientRect().right - cadre.left);
+  }
+  return margins;
+}
+function frameGroup(ms) {
+  if (!vue || !selectedGroup) return;
+  const members = selectedGroup.members;
+  vue.frameNodes((n) => members.has(n.id), ms, freeMargins());
+}
+
+/* DR site: the middle button turns the graph; without this the browser
+   also starts its own scrolling (autoscroll), which moves the website's
+   page around the frame. */
+document.addEventListener("mousedown", (ev) => {
+  if (ev.button === 1) ev.preventDefault();
+});
+
+/* DR site: when a class has been dragged in 3D, the library sends a
+   made-up "pointerup" to its camera controls, which cannot handle it with
+   a mouse: an error at every drag, already in the exported page. The real
+   "pointerup" that follows resets them all the same, so the made-up one is
+   stopped before it reaches them. */
+document.addEventListener("pointerup", (ev) => {
+  if (!ev.isTrusted && ev.pointerType === "touch") ev.stopImmediatePropagation();
+}, true);
+
+/* ==================================================================
+   DR site: WHICH NAMES TO WRITE.
+
+   The export wrote the same 83 class names at any zoom: from afar they
+   piled up into a blot, and zooming out made it worse. Now:
+   - from afar only the lobes are named, over the core of their classes,
+     and clicking such a name chooses the lobe;
+   - closer, the classes are named as they grow on the screen, the
+     biggest first;
+   - a chosen class, its neighbours and the classes of a chosen lobe or
+     module are named at any zoom;
+   - and a name is never written over another one: the less important
+     one waits until there is room.
+   Each view works out where its names would go, in screen pixels; the
+   choice is made here. ============================================== */
+// A class is named once its radius times the zoom reaches this (zoom 1: the whole graph in view)
+const CLASS_NAME_SIZE = 18;
+// The lobe names fade out between these zooms, as the class names take over
+const LOBE_NAMES_FADE = [1.3, 2];
+// Relations with a name of their own (a few) are named from this zoom
+const LINK_NAME_ZOOM = 2.5;
+const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+const CLASS_FONT = (S.policeNoeud || 15) + "px " + FONT_FAMILY;
+const LINK_FONT = (S.policeLien || 12) + "px " + FONT_FAMILY;
+const LOBE_FONT_SIZE = 16;
+const LOBE_FONT = "bold " + LOBE_FONT_SIZE + "px " + FONT_FAMILY;
+// The coloured dot before a lobe name, and the gap after it
+const LOBE_DOT = 15;
+
+const textMeasure = document.createElement("canvas").getContext("2d");
+function textWidth(text, font) {
+  textMeasure.font = font;
+  return textMeasure.measureText(text).width;
+}
+const classNameWidth = (n) => (n.__largeurNom === undefined ? (n.__largeurNom = textWidth(n.label, CLASS_FONT)) : n.__largeurNom);
+const lobeNameWidth = (group) => (group.nameWidth === undefined ? (group.nameWidth = textWidth(group.name, LOBE_FONT) + LOBE_DOT) : group.nameWidth);
+
+const lobeNamesAlpha = (zoom) =>
+  Math.max(0, Math.min(1, (LOBE_NAMES_FADE[1] - zoom) / (LOBE_NAMES_FADE[1] - LOBE_NAMES_FADE[0])));
+
+// A click on a lobe name in the graph chooses that lobe, or lets it go if it was chosen
+const toggleLobe = (group) => selectGroup(group === selectedGroup ? null : group);
+
+// With a class or a group chosen, only the lobes concerned keep their name
+function lobeNamed(group) {
+  if (choisi) {
+    const n = parId.get(choisi);
+    return !!n && (n.lobes || []).includes(group.name);
+  }
+  return !selectedGroup || selectedGroup === group;
+}
+
+// 0: the chosen class, always named; 2: the classes a choice lights up; 3: the others, once big enough
+function classTier(n) {
+  if (n.id === choisi) return 0;
+  return choisi || selectedGroup ? 2 : 3;
+}
+
+/* The core of each lobe: the classes near the densest spot of those it
+   colours (a class has the colour of its first lobe). The lobe is named
+   in its middle; the middle of all its classes often falls between its
+   clusters, or in the middle of the graph. Found again every two
+   seconds, as the classes move. */
+let lobeCores = [], lobeCoresTime = -Infinity, lobeCoresIn3d = null;
+function currentLobeCores(en3d) {
+  const now = performance.now();
+  if (now - lobeCoresTime < 2000 && lobeCoresIn3d === en3d) return lobeCores;
+  lobeCoresTime = now;
+  lobeCoresIn3d = en3d;
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, en3d ? (a.z || 0) - (b.z || 0) : 0);
+  const placed = S.noeuds.filter((n) => typeof n.x === "number");
+  if (!placed.length) return (lobeCores = []);
+  const centre = { x: 0, y: 0, z: 0 };
+  for (const n of placed) { centre.x += n.x; centre.y += n.y; centre.z += n.z || 0; }
+  centre.x /= placed.length; centre.y /= placed.length; centre.z /= placed.length;
+  const spread = placed.map((n) => distance(n, centre)).sort((a, b) => a - b);
+  const near = 0.25 * (spread[Math.floor(spread.length * 0.98)] || 1);
+  lobeCores = [];
+  for (const group of groupsByType.lobe.values()) {
+    const own = [];
+    for (const id of group.members) {
+      const n = parId.get(id);
+      if (typeof n.x === "number" && n.lobes[0] === group.name) own.push(n);
+    }
+    if (!own.length) continue;
+    let densest = own[0], most = -1;
+    for (const a of own) {
+      let count = 0;
+      for (const b of own) if (distance(a, b) < near) count++;
+      if (count > most) { most = count; densest = a; }
+    }
+    lobeCores.push({ group, core: own.filter((n) => distance(densest, n) < near) });
+  }
+  return lobeCores;
+}
+
+/* Keeps, in order of importance, the names that fit. A name written at
+   the previous image counts half as much again, so that the names do not
+   flicker as the graph moves, without keeping out a much more important
+   one; and it first tries the place it had. Candidates: { key, tier,
+   weight, x, y (centre), w, h, offsets? } in pixels; a name with offsets
+   may move by one of them (in order) when its place is taken. Returns the
+   names placed, moved to their place, and the place of each by key, to
+   give back at the next image. */
+const LABEL_CELL = 64;
+function placeLabels(candidates, previous) {
+  const importance = (c) => c.weight * (previous.has(c.key) ? 1.5 : 1);
+  candidates.sort((a, b) => a.tier - b.tier || importance(b) - importance(a));
+  const grid = new Map();
+  const placed = [];
+  const places = new Map();
+  for (const c of candidates) {
+    const offsets = c.offsets || [[0, 0]];
+    const order = offsets.map((offset, i) => i);
+    const before = previous.get(c.key);
+    if (before > 0 && before < offsets.length) order.unshift(order.splice(before, 1)[0]);
+    for (const i of order) {
+      const x = c.x + offsets[i][0], y = c.y + offsets[i][1];
+      const box = { left: x - c.w / 2 - 3, right: x + c.w / 2 + 3, top: y - c.h / 2 - 1, bottom: y + c.h / 2 + 1 };
+      const cells = [];
+      for (let a = Math.floor(box.left / LABEL_CELL); a <= Math.floor(box.right / LABEL_CELL); a++) {
+        for (let b = Math.floor(box.top / LABEL_CELL); b <= Math.floor(box.bottom / LABEL_CELL); b++) cells.push(a + "," + b);
+      }
+      const covers = (o) => o.left < box.right && box.left < o.right && o.top < box.bottom && box.top < o.bottom;
+      if (c.tier > 0 && cells.some((cell) => grid.has(cell) && grid.get(cell).some(covers))) continue;
+      for (const cell of cells) {
+        if (!grid.has(cell)) grid.set(cell, []);
+        grid.get(cell).push(box);
+      }
+      c.dx = offsets[i][0];
+      c.dy = offsets[i][1];
+      c.x = x;
+      c.y = y;
+      places.set(c.key, i);
+      placed.push(c);
+      break;
+    }
+  }
+  return { placed, places };
+}
+// Where a lobe name may go when its own place is taken: above, below, then on either side
+const lobeNameOffsets = (w, h) => [[0, 0], [0, -h - 2], [0, h + 2], [w / 2 + 6, 0], [-w / 2 - 6, 0]];
+
+/* ==================================================================
+   CHERCHER UNE CLASSE.
+
+   Une page qui porte mille classes n'est consultable qu'à condition
+   qu'on puisse en NOMMER une : sans champ de recherche, retrouver
+   « SupplierMeasurement905 » dans le nuage revient à jouer à Où est
+   Charlie, et l'on referme.
+
+   La comparaison est faite SANS ACCENTS ni casse — chercher « procede »
+   doit trouver « Procédé ». Les noms courts comptent aussi : c'est par
+   eux qu'une ontologie se cite dans un document.
+
+   Tout tient en mémoire (quelques milliers de chaînes au plus, on est
+   dans une page qu'on a soi-même exportée) : on replie donc les formes
+   comparables une fois pour toutes, et la frappe ne fait plus qu'un
+   parcours. ======================================================== */
+/* Les marques combinantes s'écrivent ÉCHAPPÉES : dans un gabarit brut
+   elles partiraient telles quelles dans le fichier, et une marque nue au
+   milieu d'une classe de caractères est illisible pour qui relit — c'est
+   déjà arrivé une fois dans ce projet. */
+const sansAccents = (t) =>
+  String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const repliés = S.noeuds.map((n) => ({
+  n: n,
+  cle: sansAccents(n.label) + " " + sansAccents(n.curie),
+}));
+const PLAFOND_RESULTATS = 14;
+
+const champ = document.getElementById("q");
+const listeRes = document.getElementById("resultats");
+
+function chercher(texte) {
+  const q = sansAccents(texte).trim();
+  listeRes.textContent = "";
+  if (!q) { listeRes.hidden = true; return; }
+  /* Ce qui COMMENCE par ce qu'on tape d'abord : en tapant « test », on
+     veut « TestContact » avant « ParameterTest992 ». */
+  const debut = [], dedans = [];
+  for (const r of repliés) {
+    const i = r.cle.indexOf(q);
+    if (i < 0) continue;
+    (i === 0 || r.cle[i - 1] === " " ? debut : dedans).push(r.n);
+    if (debut.length >= PLAFOND_RESULTATS) break;
+  }
+  const trouvés = debut.concat(dedans).slice(0, PLAFOND_RESULTATS);
+  if (!trouvés.length) {
+    listeRes.appendChild(bloc("li", "rien", dire("noMatch")));
+    listeRes.hidden = false;
+    return;
+  }
+  for (const n of trouvés) {
+    const li = document.createElement("li");
+    const b = bloc("button", null);
+    b.type = "button";
+    b.appendChild(bloc("span", "r-label", n.label));
+    if (n.curie) b.appendChild(bloc("span", "r-curie", n.curie));
+    b.addEventListener("click", () => { ouvrirDepuisLaRecherche(n.id); });
+    li.appendChild(b);
+    listeRes.appendChild(li);
+  }
+  listeRes.hidden = false;
+}
+
+function ouvrirDepuisLaRecherche(id) {
+  montrerFiche(id);
+  viserChoisi();
+  listeRes.hidden = true;
+  champ.blur();
+}
+
+champ.addEventListener("input", () => chercher(champ.value));
+champ.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape") { champ.value = ""; chercher(""); champ.blur(); }
+  else if (ev.key === "Enter") {
+    const premier = listeRes.querySelector("button");
+    if (premier) premier.click();
+  }
+});
+/* Un clic ailleurs referme la liste — mais pas un clic DANS la liste,
+   qui doit d'abord ouvrir la classe. */
+document.addEventListener("pointerdown", (ev) => {
+  if (!listeRes.hidden && !ev.target.closest("#recherche")) listeRes.hidden = true;
+}, true);
+
+/* ==================================================================
+   LA LÉGENDE DES TRAITS.
+
+   Un graphe d'ontologie dit autant par la NATURE de ses arêtes que par
+   leur présence : un pointillé gris (une sous-classe) et un trait plein
+   bleu (une propriété) ne racontent pas la même histoire, et sans
+   légende le lecteur d'une page reçue devine — ou renonce.
+
+   Elle ne liste que les natures effectivement présentes (le tri est fait
+   à l'export), et se replie : sur un schéma qu'on connaît, elle n'a
+   besoin d'être lue qu'une fois. ==================================== */
+const boiteLegende = document.getElementById("legende");
+const corpsLegende = document.getElementById("legende-corps");
+const teteLegende = document.getElementById("legende-tete");
+const SVGNS = "http://www.w3.org/2000/svg";
+
+function ecrireLaLegende() {
+  if (!S.legende || !S.legende.length) { boiteLegende.hidden = true; return; }
+  corpsLegende.textContent = "";
+  for (const e of S.legende) {
+    const ligne = bloc("div", "ligne");
+    /* Le trait est DESSINÉ, pointillé compris : une pastille de couleur
+       ne dirait pas la moitié de ce qui distingue deux natures. */
+    const svg = document.createElementNS(SVGNS, "svg");
+    svg.setAttribute("viewBox", "0 0 26 8");
+    svg.setAttribute("width", "26");
+    svg.setAttribute("height", "8");
+    const trait = document.createElementNS(SVGNS, "line");
+    trait.setAttribute("x1", "1"); trait.setAttribute("y1", "4");
+    trait.setAttribute("x2", "25"); trait.setAttribute("y2", "4");
+    trait.setAttribute("stroke", TH.second && e.couleur2 ? e.couleur2 : e.couleur);
+    trait.setAttribute("stroke-width", "2");
+    if (e.tirets && e.tirets.length) trait.setAttribute("stroke-dasharray", e.tirets.join(" "));
+    svg.appendChild(trait);
+    ligne.appendChild(svg);
+    ligne.appendChild(bloc("span", null, e.nom));
+    corpsLegende.appendChild(ligne);
+  }
+  boiteLegende.hidden = false;
+}
+teteLegende.addEventListener("click", () => {
+  const onFerme = !corpsLegende.hidden;
+  corpsLegende.hidden = onFerme;
+  teteLegende.querySelector(".fleche").textContent = onFerme ? "▸" : "▾";
+});
+ecrireLaLegende();
+// DR site: on a phone or in a short window the legend starts folded, the graph and the list need the room.
+if (window.matchMedia("(max-width: 640px), (max-height: 560px)").matches) teteLegende.click();
+
+/* ==================================================================
+   L'INTERRUPTEUR CLAIR / SOMBRE.
+
+   Une icône seule, parce qu'un bouton de thème se reconnaît à sa lune.
+   Il DISPARAÎT si la scène n'a pas emporté le second jeu de couleurs :
+   un interrupteur qui ne mènerait qu'à du texte gris sur du noir vaut
+   moins que pas d'interrupteur du tout. ============================= */
+const boutonTheme = document.getElementById("theme");
+if (!THEME_B) {
+  boutonTheme.hidden = true;
+} else {
+  boutonTheme.addEventListener("click", () => {
+    TH = TH.second ? THEME_A : THEME_B;
+    if (TH.second) document.documentElement.setAttribute("data-theme", "2");
+    else document.documentElement.removeAttribute("data-theme");
+    ecrireLaLegende();
+    rhabillerTout();
+    // DR site: the lobe colours of the list and of the card follow the theme.
+    renderGroupList();
+    if (groupCardShown) {
+      const haut = panneau.scrollTop;
+      showGroupCard();
+      panneau.scrollTop = haut;
+    }
+  });
+}
+
+/* Libérer d'un coup tout ce qu'on a retenu. */
+document.getElementById("liberer").addEventListener("click", () => {
+  for (const id of Array.from(épinglés)) basculerÉpingle(id);
+  if (choisi) montrerFiche(choisi);
+});
+
+// DR site: the size of the graph, written in the page by the export, is counted here.
+document.getElementById("compte").append(
+  " · " + direN("classes", S.noeuds.length) + " · " + direN("relations", S.liens.length)
+);
+
+/* ==================================================================
+   LE PLEIN ÉCRAN.
+
+   Une page déposée dans un site vit dans un cadre de six cents pixels ;
+   un graphe de mille classes y est illisible. Le plein écran est la
+   seule façon de lui rendre l'écran entier sans quitter le site qui le
+   porte.
+
+   Le bouton se met à jour sur l'ÉVÉNEMENT et non sur le clic : sortir
+   par la touche Échap ne passe pas par lui, et un bouton qui dirait
+   encore « quitter » après coup serait un menteur. Et la demande peut
+   être REFUSÉE — une page en cadre sans l'autorisation adéquate : on
+   ne casse alors rien, le bouton reste ce qu'il est. ================ */
+const boutonPlein = document.getElementById("plein");
+const cadreGlobal = document.getElementById("cadre");
+// DR site: no button where the browser cannot do it (e.g. on an iPhone).
+if (!document.fullscreenEnabled) boutonPlein.hidden = true;
+boutonPlein.addEventListener("click", () => {
+  if (document.fullscreenElement) {
+    if (document.exitFullscreen) document.exitFullscreen();
+  } else if (cadreGlobal.requestFullscreen) {
+    const p = cadreGlobal.requestFullscreen();
+    if (p && p.catch) p.catch(() => {});
+  }
+});
+document.addEventListener("fullscreenchange", () => {
+  const dedans = !!document.fullscreenElement;
+  boutonPlein.textContent = dire(dedans ? "fullscreenExit" : "fullscreen");
+  /* Le conteneur change de taille sans que la fenêtre change : c'est
+     l'observateur de taille, plus bas, qui prévient les moteurs — on lui
+     laisse une image pour que la mesure soit celle d'après. */
+});
+
+/* ---- L'énergie : nulle au repos, un plancher doux après un geste ----
+   La bibliothèque n'expose pas la température visée ; on l'obtient par
+   l'autre bout, en plancheant l'alpha que reçoivent les deux forces qui
+   ramènent un nœud à sa place. Doux (0,05 contre le 1 d'un vrai
+   réchauffage, qui secouerait tout le graphe) et borné dans le temps. */
+/* Le gris d'un trait éteint : celui de l'application, thème par thème. */
+const COULEUR_VOILEE = () => (TH.sombre ? "rgba(90,89,82,0.30)" : "rgba(165,163,155,0.35)");
+var energieJusqua = 0;
+const PLANCHER = 0.05;
+const donnerDeLEnergie = (ms) => { energieJusqua = Math.max(energieJusqua, performance.now() + (ms || 3000)); };
+const plancher = () => (performance.now() < energieJusqua ? PLANCHER : 0);
+
+/* ---- L'oscillation propre à chaque nœud : zéro en moyenne, donc
+        aucune dérive d'ensemble. C'est ce qui fait qu'un graphe posé a
+        l'air vivant plutôt qu'imprimé. ---- */
+function forceRespiration(en3d) {
+  const AMP = en3d ? 0.035 : 0.03;
+  const f = function () {
+    const t = performance.now() / 1000;
+    for (const n of f._n || []) {
+      if (n.fx != null) continue;
+      if (n.__p === undefined) {
+        n.__p = Math.random() * Math.PI * 2; n.__w = 0.5 + Math.random() * 0.9;
+        n.__q = Math.random() * Math.PI * 2; n.__v = 0.5 + Math.random() * 0.9;
+        n.__r = Math.random() * Math.PI * 2; n.__u = 0.5 + Math.random() * 0.9;
+      }
+      n.vx += AMP * Math.sin(t * n.__w + n.__p);
+      n.vy += AMP * Math.cos(t * n.__v + n.__q);
+      if (en3d) n.vz = (n.vz || 0) + AMP * Math.sin(t * n.__u + n.__r);
+    }
+  };
+  f.initialize = (ns) => { f._n = ns; };
+  return f;
+}
+
+/* ---- Deux disques ne se superposent pas. La répulsion agit sur des
+        POINTS, pas sur des surfaces : sans cette contrainte, un pôle
+        avale ses petits voisins et un amas se lit comme une tache. ---- */
+function forceEcartement() {
+  const PAD = 3;
+  const f = function () {
+    const ns = f._n || [];
+    if (ns.length < 2) return;
+    for (let passe = 0; passe < 2; passe++) {
+      for (let i = 0; i < ns.length; i++) {
+        const a = ns[i];
+        if (typeof a.x !== "number") continue;
+        for (let j = i + 1; j < ns.length; j++) {
+          const b = ns[j];
+          if (typeof b.x !== "number") continue;
+          let dx = b.x + (b.vx || 0) - a.x - (a.vx || 0);
+          let dy = b.y + (b.vy || 0) - a.y - (a.vy || 0);
+          const dmin = a.rf + b.rf + PAD;
+          let d2 = dx * dx + dy * dy;
+          if (d2 >= dmin * dmin) continue;
+          if (d2 === 0) { dx = (i % 7) - 3 || 1; dy = (j % 5) - 2 || 1; d2 = dx * dx + dy * dy; }
+          const d = Math.sqrt(d2);
+          const p = ((dmin - d) / d) / 2;
+          if (a.fx == null) { a.vx -= dx * p; a.vy -= dy * p; }
+          if (b.fx == null) { b.vx += dx * p; b.vy += dy * p; }
+        }
+      }
+    }
+  };
+  f.initialize = (ns) => { f._n = ns; };
+  return f;
+}
+
+/* Au-delà, le coût en carré du nombre de nœuds ne se justifie plus : la
+   répulsion seule suffit à tenir un grand graphe écarté, et c'est ce que
+   fait déjà l'application sur les vues les plus peuplées. */
+const PLAFOND_ECARTEMENT = 420;
+
+function poserLesForces(g, en3d) {
+  const e = S.ecartement || 1;
+  const charge = g.d3Force("charge");
+  if (charge) {
+    if (charge.strength) charge.strength((n) => (en3d ? -30 - 2.2 * n.rf : -34 - 3.4 * n.rf) * e);
+    if (charge.distanceMax) charge.distanceMax((en3d ? 420 : 900) * e);
+    if (charge.theta) charge.theta(1.2);
+  }
+  const lien = g.d3Force("link");
+  if (lien && lien.distance) {
+    lien.distance((l) => (en3d
+      ? 30 + 1.2 * ((l.source.rf || 4) + (l.target.rf || 4))
+      : 38 + 1.6 * ((l.source.rf || 6) + (l.target.rf || 6))) * e);
+  }
+  /* Les deux forces qui RAMÈNENT un nœud lâché reçoivent l'alpha
+     planchonné : sans cela il resterait planté là où on l'a laissé, et
+     l'on ne saurait plus distinguer un nœud déplacé d'un nœud fixé. */
+  for (const nom of ["charge", "link"]) {
+    const f = g.d3Force(nom);
+    if (typeof f !== "function") continue;
+    const enveloppe = (alpha) => f(Math.max(alpha, plancher()));
+    Object.setPrototypeOf(enveloppe, f);
+    if (f.initialize) enveloppe.initialize = (...a) => f.initialize(...a);
+    g.d3Force(nom, enveloppe);
+  }
+  if (!en3d && S.noeuds.length <= PLAFOND_ECARTEMENT) g.d3Force("ecart", forceEcartement());
+  g.d3Force("respiration", forceRespiration(en3d));
+}
+
+/* ---- Ce qui est commun aux deux vues ---- */
+function reglagesCommuns(g) {
+  return g
+    .backgroundColor(S.fond)
+    .nodeId("id")
+    .nodeLabel((n) => n.label)
+    .cooldownTicks(Infinity)
+    /* ET LE TEMPS AUSSI. La bibliothèque arrête son moteur au bout de
+       quinze secondes — c'est sa valeur par défaut, faite pour un layout
+       qui converge puis se tait. Ici la simulation ne converge pas, elle
+       RESPIRE : mesuré, la page s'animait un quart de minute puis se
+       figeait, et l'on ne pouvait plus tirer une classe qu'une fois. */
+    /* LE FOND EST PEINT PAR LE MOTEUR, pas par la page : les deux
+       moteurs remplissent leur toile avant de dessiner. Sans cette
+       ligne, basculer en sombre noircissait les panneaux et laissait le
+       nuage sur du papier blanc. */
+    .backgroundColor(TH.fond)
+    .cooldownTime(Infinity)
+    .warmupTicks(0)
+    .d3AlphaDecay(0.03)
+    .d3VelocityDecay(0.35)
+    .d3AlphaMin(0)
+    /* La couleur d'un trait dépend de trois choses : sa nature (elle est
+       dans la scène), le thème courant, et la sélection. Les deux
+       moteurs relisent cet accesseur, il n'y a donc rien à repousser. */
+    .linkColor((l) => (voiléL(l) ? COULEUR_VOILEE() : couleurL(l)))
+    .linkDirectionalArrowLength((l) => (l.fleche ? 3.5 : 0))
+    /* La pointe AU RAS de la bille d'arrivée — chaque moteur connaît le vrai
+       rayon (cf. nodeVal) —, et sur SA courbe quand plusieurs relations
+       relient les deux mêmes classes : un trait par relation, comme dans
+       l'application. */
+    .linkDirectionalArrowRelPos(1)
+    .linkCurvature((l) => l.courbure || 0)
+    .onNodeDrag(() => donnerDeLEnergie(2500))
+    /* La bibliothèque fixe le nœud qu'elle vient de traîner ; on le rend
+       à la simulation, SAUF s'il est épinglé — c'est là toute la
+       différence entre tirer pour regarder et retenir pour composer. */
+    .onNodeDragEnd((n) => {
+      if (n && !épinglés.has(n.id)) { n.fx = null; n.fy = null; n.fz = null; }
+      donnerDeLEnergie();
+    });
+}
+
+/* ================================ 2D ================================ */
+function monter2d() {
+  const g = new ForceGraph(hote);
+  reglagesCommuns(g)
+    .minZoom(0.02)
+    .maxZoom(24)
+    .linkWidth((l) => l.ep)
+    /* Le rayon DESSINÉ, que la bibliothèque prend pour poser la pointe
+       (racine carrée de la valeur × taille relative). Sans lui elle croit
+       des disques de quatre, et la pointe finit sous le disque d'arrivée.
+       Et une pointe de six : le sens se lit sur elle. */
+    .nodeRelSize(1)
+    .nodeVal((n) => n.r * n.r)
+    .linkDirectionalArrowLength((l) => (l.fleche ? 6 : 0))
+    .nodeCanvasObject((n, ctx, echelle) => {
+      const voilé = voiléN(n.id);
+      ctx.globalAlpha = voilé ? OPACITE_VOILE : 1;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r, 0, 2 * Math.PI);
+      ctx.fillStyle = couleurN(n);
+      ctx.fill();
+      /* L'anneau de la classe ouverte : le même repère qu'en volume, et
+         la seule chose qui relie le panneau au nuage. */
+      if (n.id === choisi) {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.r + 3 / echelle, 0, 2 * Math.PI);
+        ctx.lineWidth = 2 / echelle;
+        ctx.strokeStyle = TH.encre;
+        ctx.stroke();
+      }
+      /* Et l'anneau ORANGE de ce qui est retenu — pointillé, comme dans
+         l'application, pour qu'il ne se confonde pas avec le précédent. */
+      if (épinglés.has(n.id)) {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, n.r + 3.5 / echelle, 0, 2 * Math.PI);
+        ctx.lineWidth = 1.6 / echelle;
+        ctx.strokeStyle = "#e8a33d";
+        ctx.setLineDash([4 / echelle, 3 / echelle]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.globalAlpha = 1;
+    })
+    .nodePointerAreaPaint((n, couleur, ctx) => {
+      ctx.fillStyle = couleur;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r + 3, 0, 2 * Math.PI);
+      ctx.fill();
+    });
+  if (typeof g.linkLineDash === "function") g.linkLineDash((l) => l.tirets);
+
+  /* DR site: the zoom at which the whole graph fits, found again every two
+     seconds as the graph moves: names depend on the zoom relative to it.
+     And the names written at the previous image, and the lobe names that
+     can be clicked. */
+  let kEnsemble = 0, kEnsembleTemps = -Infinity;
+  function zoomDeLEnsemble(k) {
+    const maintenant = performance.now();
+    if (maintenant - kEnsembleTemps > 2000) {
+      kEnsembleTemps = maintenant;
+      const box = g.getGraphBbox();
+      if (box) {
+        kEnsemble = Math.min(
+          Math.max(1, hote.clientWidth - 92) / Math.max(1, box.x[1] - box.x[0]),
+          Math.max(1, hote.clientHeight - 92) / Math.max(1, box.y[1] - box.y[0])
+        );
+      }
+    }
+    return kEnsemble > 0 ? k / kEnsemble : 0;
+  }
+  let écritsAvant = new Map();
+  let lobesÉcrits = [];
+
+  /* Les noms, par-dessus tous les disques — posés avant, ils passeraient
+     dessous. Ils suivent leur nœud : la physique les déplace avec lui. */
+  g.onRenderFramePost((ctx, echelle) => {
+    /* Le même filet qu'en volume : une épingle rendue à la simulation par
+       la bibliothèque est reposée à l'image suivante. */
+    if (épinglés.size && !glisse.n) {
+      for (const id of épinglés) {
+        const n = parId.get(id);
+        if (n && n.fx == null && typeof n.x === "number") { n.fx = n.x; n.fy = n.y; }
+      }
+    }
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    ctx.miterLimit = 2;
+    const police = (S.policeNoeud || 15) / echelle;
+    const policeLien = (S.policeLien || 12) / echelle;
+
+    /* DR site: the names are chosen in screen pixels (cf. WHICH NAMES TO
+       WRITE), then written in the coordinates of the graph. */
+    const zoom = zoomDeLEnsemble(echelle);
+    const largeurToile = hote.clientWidth, hauteurToile = hote.clientHeight;
+    const àLÉcran = (x, y) => {
+      const p = g.graph2ScreenCoords(x, y);
+      return p.x < -80 || p.y < -40 || p.x > largeurToile + 80 || p.y > hauteurToile + 40 ? null : p;
+    };
+    const candidats = [];
+    const fondu = lobeNamesAlpha(zoom || 1);
+    if (fondu > 0.02) {
+      for (const { group, core } of currentLobeCores(false)) {
+        if (!lobeNamed(group)) continue;
+        let x = 0, y = 0;
+        for (const n of core) { x += n.x; y += n.y; }
+        x /= core.length; y /= core.length;
+        const p = àLÉcran(x, y);
+        if (!p) continue;
+        candidats.push({ kind: "lobe", key: "lobe:" + group.name, group, tier: 1, weight: group.members.size,
+          x: p.x, y: p.y, w: lobeNameWidth(group), h: LOBE_FONT_SIZE + 4, gx: x, gy: y, alpha: fondu,
+          offsets: lobeNameOffsets(lobeNameWidth(group), LOBE_FONT_SIZE + 4) });
+      }
+    }
+    if (zoom) {
+      for (const n of S.noeuds) {
+        /* Un nom voilé ne s'atténue pas : il s'en va. À un huitième de
+           teinte il ne se lit plus, et il continue d'occuper la place de
+           celui qu'on veut lire. */
+        if (typeof n.x !== "number" || voiléN(n.id)) continue;
+        const tier = classTier(n);
+        if (tier === 3 && n.r * zoom < CLASS_NAME_SIZE) continue;
+        const largeur = classNameWidth(n);
+        let x = n.x, y = n.y;
+        const ecart = n.r + 2 / echelle + police * 0.6;
+        if (n.lpos === 1) y = n.y - ecart;
+        else if (n.lpos === 2) x = n.x + largeur / echelle / 2 + n.r + 3 / echelle;
+        else if (n.lpos === 3) x = n.x - largeur / echelle / 2 - n.r - 3 / echelle;
+        else y = n.y + ecart;
+        const p = àLÉcran(x, y);
+        if (!p) continue;
+        candidats.push({ kind: "classe", key: n.id, text: n.label, tier, weight: n.r + (n.lpos !== undefined ? 20 : 0),
+          x: p.x, y: p.y, w: largeur, h: (S.policeNoeud || 15) + 3, gx: x, gy: y });
+      }
+      for (const l of g.graphData().links) {
+        if (!l.nom || voiléL(l)) continue;
+        if (!choisi && !selectedGroup && zoom < LINK_NAME_ZOOM) continue;
+        const a = l.source, b = l.target;
+        if (!a || typeof a.x !== "number" || !b || typeof b.x !== "number") continue;
+        const t = l.lt === undefined ? 0.5 : l.lt;
+        let mx = a.x + (b.x - a.x) * t;
+        let my = a.y + (b.y - a.y) * t;
+        /* Sur SA courbe : la Bézier quadratique de la bibliothèque, point de
+           contrôle au milieu décalé de courbure × (dy, −dx). */
+        if (l.courbure) {
+          const cx = (a.x + b.x) / 2 + l.courbure * (b.y - a.y);
+          const cy = (a.y + b.y) / 2 - l.courbure * (b.x - a.x);
+          const u = 1 - t;
+          mx = u * u * a.x + 2 * u * t * cx + t * t * b.x;
+          my = u * u * a.y + 2 * u * t * cy + t * t * b.y;
+        } else if (l.lslot) {
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const len = Math.hypot(dx, dy) || 1;
+          let px = -dy / len, py = dx / len;
+          if (l.lflip) { px = -px; py = -py; }
+          const gap = Math.max(6 / echelle, 2.5);
+          mx += px * gap * l.lslot;
+          my += py * gap * l.lslot;
+        }
+        const p = àLÉcran(mx, my);
+        if (!p) continue;
+        candidats.push({ kind: "relation", key: "lien:" + a.id + ">" + b.id + ":" + l.nom, text: l.nom, tier: 4, weight: 1,
+          x: p.x, y: p.y, w: textWidth(l.nom, LINK_FONT), h: (S.policeLien || 12) + 3, gx: mx, gy: my });
+      }
+    }
+    const { placed: écrits, places } = placeLabels(candidats, écritsAvant);
+    écritsAvant = places;
+    // A lobe name that is fading out is no longer clicked instead of the class under it
+    lobesÉcrits = écrits.filter((c) => c.kind === "lobe" && c.alpha >= 0.5);
+
+    ctx.font = police + "px " + FONT_FAMILY;
+    ctx.lineWidth = 3 / echelle;
+    ctx.strokeStyle = TH.halo;
+    ctx.fillStyle = TH.encre;
+    for (const c of écrits) {
+      if (c.kind !== "classe") continue;
+      ctx.strokeText(c.text, c.gx, c.gy);
+      ctx.fillText(c.text, c.gx, c.gy);
+    }
+    ctx.font = policeLien + "px " + FONT_FAMILY;
+    ctx.lineWidth = 2.5 / echelle;
+    ctx.fillStyle = TH.encreLien;
+    for (const c of écrits) {
+      if (c.kind !== "relation") continue;
+      ctx.strokeText(c.text, c.gx, c.gy);
+      ctx.fillText(c.text, c.gx, c.gy);
+    }
+    // The lobe names: a dot of the lobe's colour, then the name
+    ctx.font = "bold " + LOBE_FONT_SIZE / echelle + "px " + FONT_FAMILY;
+    ctx.lineWidth = 4 / echelle;
+    ctx.textAlign = "left";
+    for (const c of écrits) {
+      if (c.kind !== "lobe") continue;
+      const gauche = c.gx + (c.dx - c.w / 2) / echelle;
+      const milieu = c.gy + c.dy / echelle;
+      ctx.globalAlpha = c.alpha;
+      ctx.beginPath();
+      ctx.arc(gauche + 4.5 / echelle, milieu, 4.5 / echelle, 0, 2 * Math.PI);
+      ctx.fillStyle = groupColour(c.group);
+      ctx.fill();
+      ctx.fillStyle = TH.encre;
+      ctx.strokeText(c.group.name, gauche + LOBE_DOT / echelle, milieu);
+      ctx.fillText(c.group.name, gauche + LOBE_DOT / echelle, milieu);
+    }
+    ctx.globalAlpha = 1;
+  });
+
+  g.graphData({ nodes: S.noeuds, links: liensBruts.map((l) => Object.assign({}, l)) });
+  poserLesForces(g, false);
+  reposerLesÉpingles();
+  couche.style.display = "none";
+  couche.innerHTML = "";
+
+  /* ------------------------------------------------------------------
+     ATTRAPER UN NŒUD À LA MAIN.
+
+     La bibliothèque désigne ce qui est sous la souris en relisant un
+     canvas où chaque nœud est peint dans une couleur qui l'identifie. Ce
+     canvas n'est repeint qu'une fois toutes les huit dixièmes de seconde,
+     et dans le repère du GRAPHE — deux défauts qui se cumulent : la carte
+     a du retard sur un graphe qui respire, et la zone de capture rétrécit
+     avec le dézoom. Mesuré dans l'application : deux glissements sur cinq
+     attrapaient leur nœud, les trois autres déplaçaient la vue.
+
+     On fait donc le même travail qu'elle : la distance aux positions
+     RÉELLES, à l'instant du geste, avec une tolérance en pixels d'écran —
+     viser une bille revient au même de près et de loin.
+
+     Le relâchement LIBÈRE le nœud (et non le fixe) : c'est ce qui fait
+     l'élasticité, le voisinage le ramène. ------------------------------ */
+  g.enableNodeDrag(false);
+  const toile2d = hote;
+  let cadre = toile2d.getBoundingClientRect();
+  const remesurer = () => { cadre = toile2d.getBoundingClientRect(); };
+  window.addEventListener("resize", remesurer);
+  window.addEventListener("scroll", remesurer, true);
+
+  /* Le drapeau « bouge » distingue le CLIC du GLISSEMENT : sans lui, tirer une classe
+     ouvrait sa fiche en la relâchant, et l'on ne pouvait plus déplacer
+     quoi que ce soit sans se faire interrompre. Trois pixels — la main
+     tremble un peu sur un clic franc. */
+  const SEUIL_CLIC = 3;
+  const glisse = { n: null, dx: 0, dy: 0, pointeur: -1, bouge: false, x0: 0, y0: 0 };
+  const presseFond = { actif: false, x0: 0, y0: 0 };
+  const sous = (ev) => {
+    const p = g.screen2GraphCoords(ev.clientX - cadre.left, ev.clientY - cadre.top);
+    const k = g.zoom() || 1;
+    let meilleur = null, meilleureD = Infinity;
+    for (const n of g.graphData().nodes) {
+      if (typeof n.x !== "number") continue;
+      const d = Math.hypot(n.x - p.x, n.y - p.y);
+      if (d < n.r + 6 / k && d < meilleureD) { meilleureD = d; meilleur = n; }
+    }
+    return { n: meilleur, p };
+  };
+  // DR site: the lobe name written under the pointer, if any
+  const nomDeLobeSous = (ev) => {
+    const x = ev.clientX - cadre.left, y = ev.clientY - cadre.top;
+    return lobesÉcrits.find((c) => Math.abs(x - c.x) <= c.w / 2 && Math.abs(y - c.y) <= c.h / 2);
+  };
+  const debut = (ev) => {
+    if (ev.button !== 0 || glisse.n) return;
+    const t = sous(ev);
+    // DR site: a lobe name is above the classes it covers, as in 3D
+    if (!t.n || nomDeLobeSous(ev)) {
+      /* Rien sous le doigt : la vue se déplacera, comme il faut — et si
+         elle ne se déplace pas, c'était un clic dans le vide, qui ferme
+         la fiche. */
+      presseFond.actif = true;
+      presseFond.x0 = ev.clientX;
+      presseFond.y0 = ev.clientY;
+      return;
+    }
+    glisse.n = t.n;
+    glisse.bouge = false;
+    glisse.x0 = ev.clientX;
+    glisse.y0 = ev.clientY;
+    glisse.dx = t.n.x - t.p.x;
+    glisse.dy = t.n.y - t.p.y;
+    glisse.pointeur = ev.pointerId;
+    t.n.fx = t.n.x;
+    t.n.fy = t.n.y;
+    g.enablePanInteraction(false);
+    if (toile2d.setPointerCapture) toile2d.setPointerCapture(ev.pointerId);
+    donnerDeLEnergie(4000);
+  };
+  const bouge = (ev) => {
+    const n = glisse.n;
+    if (!n || ev.pointerId !== glisse.pointeur) return;
+    if (Math.abs(ev.clientX - glisse.x0) > SEUIL_CLIC || Math.abs(ev.clientY - glisse.y0) > SEUIL_CLIC) {
+      glisse.bouge = true;
+    }
+    const p = g.screen2GraphCoords(ev.clientX - cadre.left, ev.clientY - cadre.top);
+    n.x = n.fx = p.x + glisse.dx;
+    n.y = n.fy = p.y + glisse.dy;
+    donnerDeLEnergie(4000);
+  };
+  const fin = (ev) => {
+    const n = glisse.n;
+    if (!n) {
+      if (presseFond.actif && ev.type === "pointerup") {
+        const immobile =
+          Math.abs(ev.clientX - presseFond.x0) <= SEUIL_CLIC &&
+          Math.abs(ev.clientY - presseFond.y0) <= SEUIL_CLIC;
+        if (immobile) {
+          // DR site: a click on the name of a lobe chooses it.
+          const lobe = nomDeLobeSous(ev);
+          if (lobe) toggleLobe(lobe.group);
+          else montrerFiche(null);
+        }
+      }
+      presseFond.actif = false;
+      return;
+    }
+    if (ev.pointerId !== glisse.pointeur && ev.type !== "pointercancel") return;
+    glisse.n = null;
+    glisse.pointeur = -1;
+    /* Une classe ÉPINGLÉE reste où on la dépose : c'est tout l'intérêt
+       d'une épingle, et la lâcher ici l'aurait rendue à la simulation. */
+    if (épinglés.has(n.id)) {
+      n.fx = n.x;
+      n.fy = n.y;
+    } else {
+      n.fx = null;
+      n.fy = null;
+    }
+    g.enablePanInteraction(true);
+    donnerDeLEnergie();
+    if (!glisse.bouge && ev.type === "pointerup") montrerFiche(n.id);
+  };
+  toile2d.addEventListener("pointerdown", debut, true);
+  toile2d.addEventListener("pointermove", bouge);
+  toile2d.addEventListener("pointerup", fin);
+  toile2d.addEventListener("pointercancel", fin);
+
+  return {
+    g,
+    cadrer: () => g.zoomToFit(400, 46),
+    viser: (n) => g.centerAt(n.x, n.y, 500),
+    /* DR site: frame some classes in the part of the canvas that the
+       panels leave free. */
+    frameNodes: (filtre, ms, margins) => {
+      const box = g.getGraphBbox(filtre);
+      if (!box) return;
+      const PAD = 40;
+      const w = Math.max(80, hote.clientWidth - margins.left - margins.right - 2 * PAD);
+      const h = Math.max(80, hote.clientHeight - margins.bottom - 2 * PAD);
+      const k = Math.min(4, w / Math.max(1, box.x[1] - box.x[0]), h / Math.max(1, box.y[1] - box.y[0]));
+      // How far the middle of the free part is from the middle of the canvas, in pixels
+      const dx = (margins.left - margins.right) / 2;
+      const dy = -margins.bottom / 2;
+      g.centerAt((box.x[0] + box.x[1]) / 2 - dx / k, (box.y[0] + box.y[1]) / 2 - dy / k, ms);
+      g.zoom(k, ms);
+    },
+    /* À plat, les anneaux sont PEINTS : rien à tenir à jour, la prochaine
+       image les portera. */
+    majÉpingles: () => {},
+    rhabiller: () => { g.backgroundColor(TH.fond); },
+    detruire: () => {
+      window.removeEventListener("resize", remesurer);
+      window.removeEventListener("scroll", remesurer, true);
+      toile2d.removeEventListener("pointerdown", debut, true);
+      toile2d.removeEventListener("pointermove", bouge);
+      toile2d.removeEventListener("pointerup", fin);
+      toile2d.removeEventListener("pointercancel", fin);
+      if (g._destructor) g._destructor();
+    },
+  };
+}
+
+/* ================================ 3D ================================ */
+function monter3d() {
+  /* ------------------------------------------------------------------
+     UN NUAGE À PLAT N'EST PAS UN NUAGE.
+
+     Une scène exportée depuis la vue à plat n'a pas de profondeur : tous
+     les nœuds y sont sur le même plan. Donnée telle quelle à la vue en
+     volume, elle s'ouvre en carton découpé — et la simulation met de
+     longues secondes à l'épaissir, parce qu'une répulsion entre points
+     coplanaires ne pousse dans aucune direction hors du plan.
+
+     Une profondeur d'amorce, de l'ordre de l'écart entre deux classes,
+     suffit : elle donne à la simulation de quoi travailler, et l'on voit
+     tout de suite un volume. */
+  const sansProfondeur = S.noeuds.every((n) => !n.z);
+  if (sansProfondeur) {
+    let etendue = 0;
+    for (const n of S.noeuds) etendue = Math.max(etendue, Math.abs(n.x), Math.abs(n.y));
+    const amorce = Math.max(20, etendue / Math.max(2, Math.sqrt(S.noeuds.length)));
+    for (const n of S.noeuds) n.z = (Math.random() - 0.5) * amorce;
+  }
+  const g = new ForceGraph3D(hote, { controlType: "orbit" });
+  reglagesCommuns(g)
+    /* Le rayon d'une sphère vaut la RACINE CUBIQUE de sa valeur : lui
+       passer le rayon voulu tel quel donnait des billes de deux pixels. */
+    .nodeVal((n) => n.r * n.r * n.r)
+    .nodeRelSize(1)
+    .nodeColor((n) => n.couleur)
+    .nodeResolution(12)
+    .nodeOpacity(1)
+    .showNavInfo(false)
+    /* Ici le pointage de la bibliothèque fait l'affaire : il lance un
+       rayon dans la scène à l'instant du clic, et non dans une carte
+       repeinte toutes les huit dixièmes de seconde comme à plat.
+       DR site: a click on a lobe name chooses the lobe, even over a class. */
+    .onNodeClick((n, ev) => {
+      const lobe = ev && nomDeLobeSous(ev);
+      if (lobe) toggleLobe(lobe.group);
+      else montrerFiche(n.id);
+    })
+    .onBackgroundClick((ev) => {
+      const lobe = ev && nomDeLobeSous(ev);
+      if (lobe) toggleLobe(lobe.group);
+      else montrerFiche(null);
+    })
+    // A relation under the name takes the click too; elsewhere a click on a relation still does nothing
+    .onLinkClick((l, ev) => {
+      const lobe = ev && nomDeLobeSous(ev);
+      if (lobe) toggleLobe(lobe.group);
+    })
+    .linkOpacity(0.5)
+    .graphData({ nodes: S.noeuds, links: liensBruts.map((l) => Object.assign({}, l)) });
+  poserLesForces(g, true);
+  reposerLesÉpingles();
+
+  /* ------------------------------------------------------------------
+     LES BOUTONS DE LA SOURIS, COMME DANS L'APPLICATION.
+
+     Clic DROIT pour tourner autour, clic GAUCHE pour déplacer. C'est
+     l'inverse du réglage d'usine, et c'est le bon : la main gauche d'une
+     souris sert à saisir — un nœud, la vue — tandis que tourner autour
+     d'un objet est le geste qu'on fait en second, celui qu'on ne veut pas
+     déclencher par mégarde en visant une classe.
+
+     Les valeurs sont celles de three (MOUSE.ROTATE = 0, MOUSE.PAN = 2),
+     écrites en clair : la page n'embarque pas three, seulement le moteur
+     de graphe, et il ne publie pas ses constantes. */
+  const ctrl = g.controls && g.controls();
+  if (ctrl) ctrl.mouseButtons = { LEFT: 2, MIDDLE: 0, RIGHT: 0 };
+  /* DR site: the wheel zooms towards the pointer, not towards the middle
+     of the view: one aims at what one wants to see closer. */
+  if (ctrl) ctrl.zoomToCursor = true;
+
+  /* ------------------------------------------------------------------
+     …ET LE CLIC DROIT IGNORE LES CLASSES.
+
+     Le glissement de nœud lance son rayon sans regarder quel bouton est
+     enfoncé : viser une bille pour tourner autour d'elle l'attrapait et
+     la traînait, au lieu de faire pivoter la vue. Un lancer de rayon qui
+     ne répond rien retire la sphère du pointage sans la retirer de la
+     scène — elle se voit, elle ne s'attrape plus, et les contrôles
+     d'orbite reçoivent le geste.
+
+     Le bouton est relevé en CAPTURE sur le conteneur : il est ainsi connu
+     avant que la toile, plus bas, ne traite l'événement — donc avant que
+     le rayon ne parte. */
+  let boutonEnfoncé = -1;
+  const noterBouton = (ev) => { boutonEnfoncé = ev.button; };
+  const oublierBouton = () => { boutonEnfoncé = -1; };
+  hote.addEventListener("pointerdown", noterBouton, true);
+  window.addEventListener("pointerup", oublierBouton, true);
+  window.addEventListener("pointercancel", oublierBouton, true);
+
+  /* ------------------------------------------------------------------
+     HABILLER LA SCÈNE : couleur du thème, et extinction de ce que la
+     sélection ne touche pas.
+
+     En volume, une couleur n'est pas relue à chaque image comme sur une
+     toile plate : elle est cuite dans un MATÉRIAU au moment du digest.
+     Repousser l'accesseur de couleur ferait donc reconstruire les mille
+     billes et les deux mille traits à chaque clic — c'est la leçon que
+     l'application a déjà payée. On écrit donc les matériaux nous-mêmes,
+     objet par objet.
+
+     Et ils sont MUTUALISÉS par (couleur, éteint) : deux matériaux par
+     teinte au lieu de mille, donc aucune recompilation de shader quand
+     une sélection change — encore une leçon de l'application.
+
+     Les objets naissent au digest, une milliseconde plus tard et par
+     lots : tant qu'il en manque, on repasse à l'image suivante. */
+  let protoN = null, protoL = null;
+  const matsN = new Map(), matsL = new Map();
+  function matériau(cache, proto, couleur, éteint) {
+    if (!proto) return null;
+    const clé = couleur + (éteint ? "|0" : "|1");
+    let m = cache.get(clé);
+    if (!m) {
+      m = proto.clone();
+      if (m.color && m.color.set) m.color.set(couleur);
+      if (éteint) { m.transparent = true; m.opacity = OPACITE_VOILE; }
+      else { m.transparent = proto.transparent; m.opacity = proto.opacity; }
+      m.depthWrite = !éteint;
+      cache.set(clé, m);
+    }
+    return m;
+  }
+  let habits = 0, habitsPosés = -1;
+  function habiller() {
+    const data = g.graphData();
+    let manque = false;
+    for (const n of data.nodes) {
+      const o = n.__threeObj;
+      if (!o) { manque = true; continue; }
+      /* Le clic droit ignore les classes : un rayon qui ne répond rien
+         retire la bille du pointage sans la retirer de la scène. */
+      if (!o.__gardée) {
+        const rayonOriginal = o.raycast.bind(o);
+        o.raycast = function (rc, is) {
+          if (boutonEnfoncé > 0) return;
+          rayonOriginal(rc, is);
+        };
+        o.__gardée = true;
+      }
+      if (!protoN && o.material) protoN = o.material;
+      const m = matériau(matsN, protoN, couleurN(n), voiléN(n.id));
+      if (m && o.material !== m) o.material = m;
+    }
+    for (const l of data.links) {
+      const o = l.__lineObj;
+      if (!o) { manque = true; continue; }
+      if (!protoL && o.material) protoL = o.material;
+      const m = matériau(matsL, protoL, couleurL(l), voiléL(l));
+      if (m && o.material !== m) o.material = m;
+    }
+    if (!manque) habitsPosés = habits;
+  }
+
+  /* Les noms, en HTML par-dessus la scène : il faudrait three pour
+     fabriquer des sprites, et l'embarquer une seconde fois coûterait un
+     mégaoctet pour écrire des mots. Ils portent une RÉFÉRENCE au nœud,
+     non sa position d'alors : la physique les emmène avec lui. */
+  couche.style.display = "";
+  couche.innerHTML = "";
+  /* L'anneau de la classe ouverte. En HTML, comme les noms, et pour la
+     même raison : dessiner un cercle dans la scène demanderait three, et
+     l'embarquer une seconde fois coûterait un mégaoctet pour un rond. */
+  const anneau = bloc("div", "anneau");
+  anneau.style.display = "none";
+  couche.appendChild(anneau);
+  /* Les anneaux d'épingle, un par classe retenue. Ils naissent et
+     meurent avec elles : une page où l'on n'épingle rien ne porte aucun
+     élément de plus. */
+  const anneauxÉpingle = new Map();
+  /* DR site: the names to write are chosen at each image (cf. WHICH NAMES
+     TO WRITE). Their elements are made the first time they are needed,
+     then kept, and only shown or hidden. */
+  const libellés = new Map();
+  let écritsAvant = new Map();
+  /* The lobe names written, and the one under the pointer. They let the
+     gestures through to the graph, like the class names: a click on one is
+     recognised in the click handlers of the library (cf. onNodeClick). */
+  let lobesÉcrits = [];
+  let lobeSurvolé = null;
+  const nomDeLobeSous = (ev) => {
+    const cadre = hote.getBoundingClientRect();
+    const x = ev.clientX - cadre.left, y = ev.clientY - cadre.top;
+    return lobesÉcrits.find((c) => Math.abs(x - c.x) <= c.w / 2 && Math.abs(y - c.y) <= c.h / 2);
+  };
+  const survolerLesLobes = (ev) => {
+    const c = nomDeLobeSous(ev);
+    const el = c ? libellés.get(c.key).el : null;
+    if (el === lobeSurvolé) return;
+    if (lobeSurvolé) lobeSurvolé.classList.remove("survol");
+    if (el) el.classList.add("survol");
+    lobeSurvolé = el;
+  };
+  hote.addEventListener("pointermove", survolerLesLobes);
+  function libellé(c) {
+    let item = libellés.get(c.key);
+    if (item) return item;
+    const el = document.createElement("span");
+    item = { el, pastille: null, couleur: "", montré: false };
+    if (c.kind === "lobe") {
+      el.className = "nom nom-lobe";
+      item.pastille = bloc("span", "pastille");
+      el.appendChild(item.pastille);
+      el.appendChild(document.createTextNode(c.group.name));
+    } else {
+      el.className = c.kind === "relation" ? "nom relation" : "nom";
+      el.textContent = c.text;
+    }
+    el.style.display = "none";
+    couche.appendChild(el);
+    libellés.set(c.key, item);
+    return item;
+  }
+  const liensNommés = [];
+  for (const l of g.graphData().links) {
+    if (!l.nom) continue;
+    /* Les extrémités sont encore des IDENTIFIANTS à cet instant : le
+       digest qui les remplacera par les objets nœuds est programmé une
+       milliseconde plus tard. Une étiquette qui aurait retenu la chaîne
+       ne suivrait jamais rien — mesuré, aucun nom de relation n'appa-
+       raissait en volume. On résout donc nous-mêmes. */
+    const a = typeof l.source === "object" ? l.source : parId.get(l.source);
+    const b = typeof l.target === "object" ? l.target : parId.get(l.target);
+    if (!a || !b) continue;
+    liensNommés.push({ lien: l, a: a, b: b, c: l.courbure || 0, key: "lien:" + liensNommés.length });
+  }
+
+  /* DR site: the names of this image. The zoom is the distance at which
+     the whole graph fits (found by cadrer) over the distance to the point
+     looked at; a class must also be near enough itself, so that the far
+     side of the graph is not named. */
+  let reculEnsemble = 0;
+  function écrireLesNoms(cam, l, h, pxParUnite) {
+    const cible = ctrl && ctrl.target;
+    const recul = cible ? Math.hypot(cam.position.x - cible.x, cam.position.y - cible.y, cam.position.z - cible.z) : 0;
+    const zoom = reculEnsemble && recul ? reculEnsemble / recul : 0;
+    const dedans = () => ou.x >= -80 && ou.y >= -40 && ou.x <= l + 80 && ou.y <= h + 40;
+    /* Ce qui est loin s'efface : sans cela les noms du fond se mêlent
+       à ceux du premier plan et l'on ne sait plus lequel est lequel. */
+    const opacité = () => Math.max(0.18, Math.min(1, 900 / ou.d));
+    const candidats = [];
+    const fondu = lobeNamesAlpha(zoom || 1);
+    if (fondu > 0.02) {
+      for (const { group, core } of currentLobeCores(true)) {
+        if (!lobeNamed(group)) continue;
+        let x = 0, y = 0, z = 0;
+        for (const n of core) { x += n.x; y += n.y; z += n.z || 0; }
+        if (!projeter(cam, l, h, x / core.length, y / core.length, z / core.length, ou) || !dedans()) continue;
+        candidats.push({ kind: "lobe", key: "lobe:" + group.name, group, tier: 1, weight: group.members.size,
+          x: ou.x, y: ou.y, w: lobeNameWidth(group), h: LOBE_FONT_SIZE + 4, opacity: fondu,
+          offsets: lobeNameOffsets(lobeNameWidth(group), LOBE_FONT_SIZE + 4) });
+      }
+    }
+    if (zoom) {
+      for (const n of S.noeuds) {
+        /* Un nom que la sélection éteint s'en va, il ne pâlit pas : à un
+           septième de teinte il ne se lit plus et tient toujours la
+           place de celui qu'on cherche. */
+        if (typeof n.x !== "number" || voiléN(n.id)) continue;
+        const tier = classTier(n);
+        if (!projeter(cam, l, h, n.x, n.y, n.z || 0, ou) || !dedans()) continue;
+        if (tier === 3 && n.r * Math.min(zoom, reculEnsemble / ou.d) < CLASS_NAME_SIZE) continue;
+        const sous = (n.r * pxParUnite) / ou.d + 7;
+        candidats.push({ kind: "classe", key: n.id, text: n.label, tier, weight: n.r + (n.lpos !== undefined ? 20 : 0),
+          x: ou.x, y: ou.y + sous + 9, w: classNameWidth(n), h: (S.policeNoeud || 15) + 3,
+          transform: "translate(-50%," + sous + "px) translate(" + ou.x + "px," + ou.y + "px)", opacity: opacité() });
+      }
+      for (const r of liensNommés) {
+        const a = r.a, b = r.b;
+        if (typeof a.x !== "number" || typeof b.x !== "number" || voiléL(r.lien)) continue;
+        let x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, z = ((a.z || 0) + (b.z || 0)) / 2;
+        /* Sur SA courbe quand plusieurs relations relient les deux mêmes
+           classes : le milieu d'une Bézier quadratique est à mi-chemin du
+           point de contrôle, que la bibliothèque décale de courbure fois
+           (dy, -dx, 0) — ou (-dz, 0, dx) pour un trait parallèle à z. */
+        if (r.c) {
+          const dx = b.x - a.x, dy = b.y - a.y, dz = (b.z || 0) - (a.z || 0);
+          if (dx !== 0 || dy !== 0) { x += (r.c * dy) / 2; y -= (r.c * dx) / 2; }
+          else { x -= (r.c * dz) / 2; z += (r.c * dx) / 2; }
+        }
+        if (!projeter(cam, l, h, x, y, z, ou) || !dedans()) continue;
+        if (!choisi && !selectedGroup && Math.min(zoom, reculEnsemble / ou.d) < LINK_NAME_ZOOM) continue;
+        candidats.push({ kind: "relation", key: r.key, text: r.lien.nom, tier: 4, weight: 1,
+          x: ou.x, y: ou.y, w: textWidth(r.lien.nom, LINK_FONT), h: (S.policeLien || 12) + 3, opacity: opacité() });
+      }
+    }
+    const { placed: écrits, places } = placeLabels(candidats, écritsAvant);
+    // A lobe name that is fading out is no longer clicked instead of the class under it
+    lobesÉcrits = écrits.filter((c) => c.kind === "lobe" && c.opacity >= 0.5);
+    if (lobeSurvolé && !lobesÉcrits.some((c) => libellés.get(c.key).el === lobeSurvolé)) {
+      lobeSurvolé.classList.remove("survol");
+      lobeSurvolé = null;
+    }
+    for (const c of écrits) {
+      const item = libellé(c);
+      if (!item.montré) { item.el.style.display = ""; item.montré = true; }
+      item.el.style.transform = c.transform || "translate(-50%,-50%) translate(" + c.x + "px," + c.y + "px)";
+      item.el.style.opacity = String(c.opacity);
+      if (item.pastille) {
+        const couleur = groupColour(c.group);
+        if (item.couleur !== couleur) { item.pastille.style.background = couleur; item.couleur = couleur; }
+      }
+    }
+    for (const [key, item] of libellés) {
+      if (item.montré && !places.has(key)) { item.el.style.display = "none"; item.montré = false; }
+    }
+    écritsAvant = places;
+  }
+
+  /* Le produit projection × vue, refait par image : ce que fait
+     Vector3.project de three, sans avoir besoin de three. */
+  function projeter(cam, l, h, x, y, z, out) {
+    const P = cam.projectionMatrix.elements;
+    const V = cam.matrixWorldInverse.elements;
+    const vx = V[0] * x + V[4] * y + V[8] * z + V[12];
+    const vy = V[1] * x + V[5] * y + V[9] * z + V[13];
+    const vz = V[2] * x + V[6] * y + V[10] * z + V[14];
+    const cw = P[3] * vx + P[7] * vy + P[11] * vz + P[15];
+    if (cw <= 0) return false;
+    out.x = ((P[0] * vx + P[4] * vy + P[8] * vz + P[12]) / cw) * 0.5 * l + l / 2;
+    out.y = -((P[1] * vx + P[5] * vy + P[9] * vz + P[13]) / cw) * 0.5 * h + h / 2;
+    out.d = cw;
+    return true;
+  }
+
+  /* FILET. La bibliothèque rend à la simulation le nœud qu'elle vient de
+     traîner, et selon les versions elle le fait APRÈS nous avoir prévenus.
+     Une épingle relâchée de la sorte est reposée à l'image suivante : le
+     geste reste juste, et la classe ne s'échappe pas sous les yeux. */
+  function tenirLesÉpingles() {
+    for (const id of épinglés) {
+      const n = parId.get(id);
+      if (n && n.fx == null && typeof n.x === "number") {
+        n.fx = n.x; n.fy = n.y; n.fz = n.z;
+      }
+    }
+  }
+
+  const ou = { x: 0, y: 0, d: 1 };
+  let vivant = true;
+  function replacer() {
+    if (!vivant) return;
+    if (habitsPosés !== habits) habiller();
+    if (épinglés.size) tenirLesÉpingles();
+    const cam = g.camera();
+    const l = hote.clientWidth, h = hote.clientHeight;
+    if (cam) {
+      cam.updateMatrixWorld();
+      const fov = ((cam.fov || 50) * Math.PI) / 180;
+      const pxParUnite = h / (2 * Math.tan(fov / 2));
+      écrireLesNoms(cam, l, h, pxParUnite);
+      /* Les anneaux d'épingle, posés puis suivis comme les noms. */
+      for (const id of épinglés) {
+        if (anneauxÉpingle.has(id)) continue;
+        const el = bloc("div", "anneau epingle");
+        couche.appendChild(el);
+        anneauxÉpingle.set(id, el);
+      }
+      for (const [id, el] of anneauxÉpingle) {
+        if (!épinglés.has(id)) { el.remove(); anneauxÉpingle.delete(id); continue; }
+        const n = parId.get(id);
+        if (!n || typeof n.x !== "number" || !projeter(cam, l, h, n.x, n.y, n.z || 0, ou)) {
+          el.style.display = "none";
+          continue;
+        }
+        const d = Math.max(14, ((n.r * pxParUnite) / ou.d) * 2 + 8);
+        el.style.display = "";
+        el.style.width = d + "px";
+        el.style.height = d + "px";
+        el.style.opacity = voiléN(id) ? String(OPACITE_VOILE) : "1";
+        el.style.transform = "translate(-50%,-50%) translate(" + ou.x + "px," + ou.y + "px)";
+      }
+      const vedette = choisi ? parId.get(choisi) : null;
+      if (!vedette || typeof vedette.x !== "number" ||
+          !projeter(cam, l, h, vedette.x, vedette.y, vedette.z || 0, ou)) {
+        anneau.style.display = "none";
+      } else {
+        /* Le diamètre suit la perspective — l'anneau colle à la bille de
+           près comme de loin —, avec un minimum pour qu'il reste visible
+           quand la classe n'est plus qu'un point au fond. */
+        const d = Math.max(16, ((vedette.r * pxParUnite) / ou.d) * 2 + 10);
+        anneau.style.display = "";
+        anneau.style.width = d + "px";
+        anneau.style.height = d + "px";
+        anneau.style.transform = "translate(-50%,-50%) translate(" + ou.x + "px," + ou.y + "px)";
+      }
+    }
+    requestAnimationFrame(replacer);
+  }
+  requestAnimationFrame(replacer);
+
+  const cadrer = (ms) => {
+    /* DR site: animated, the fit and the turn below are two moves at once,
+       and the last one wins, keeping the distance and the target of before:
+       after a lobe had been framed, the whole graph never came back. The pose
+       is therefore found by an immediate re-framing, and then travelled to
+       in one move. */
+    const cam0 = g.camera();
+    const ctrl0 = g.controls && g.controls();
+    if (ms && cam0 && ctrl0 && ctrl0.target) {
+      const depart = { x: cam0.position.x, y: cam0.position.y, z: cam0.position.z };
+      const cibleDepart = { x: ctrl0.target.x, y: ctrl0.target.y, z: ctrl0.target.z };
+      cadrer(0);
+      const t = g.controls().target;
+      const arrivee = { x: cam0.position.x, y: cam0.position.y, z: cam0.position.z };
+      const cibleArrivee = { x: t.x, y: t.y, z: t.z };
+      g.cameraPosition(depart, cibleDepart, 0);
+      g.cameraPosition(arrivee, cibleArrivee, ms);
+      return;
+    }
+    g.zoomToFit(ms === undefined ? 0 : ms, 60);
+    // DR site: the distance at which the whole graph fits is the zoom 1 of the names (cf. écrireLesNoms)
+    const camEnsemble = g.camera();
+    const cibleEnsemble = g.controls() && g.controls().target;
+    if (camEnsemble && cibleEnsemble) {
+      reculEnsemble = Math.hypot(camEnsemble.position.x - cibleEnsemble.x,
+        camEnsemble.position.y - cibleEnsemble.y, camEnsemble.position.z - cibleEnsemble.z);
+    }
+    /* Le cadrage ne change que la DISTANCE ; on remet la caméra sur l'angle
+       sous lequel la vue était regardée. La distance reste celle qu'il vient
+       de trouver : la page s'ouvre entière, sur un mur comme sur un
+       téléphone. */
+    const d = S.direction;
+    if (!d) return;
+    const cam = g.camera();
+    const cible = (g.controls() && g.controls().target) || { x: 0, y: 0, z: 0 };
+    if (!cam) return;
+    const recul = Math.hypot(cam.position.x - cible.x, cam.position.y - cible.y, cam.position.z - cible.z) || 300;
+    const n = Math.hypot(d[0], d[1], d[2]) || 1;
+    g.cameraPosition(
+      { x: cible.x + (d[0] / n) * recul, y: cible.y + (d[1] / n) * recul, z: cible.z + (d[2] / n) * recul },
+      cible,
+      ms === undefined ? 0 : ms
+    );
+  };
+  return {
+    g,
+    cadrer: () => cadrer(500),
+    /* DR site: frame some classes in the part of the canvas that the
+       panels leave free, seen from the same direction as now. */
+    frameNodes: (filtre, ms, margins) => {
+      const cam = g.camera();
+      const ctrl2 = g.controls && g.controls();
+      if (!cam || !ctrl2 || !ctrl2.target) return;
+      const noeuds = g.graphData().nodes.filter((n) => filtre(n) && typeof n.x === "number");
+      if (!noeuds.length) return;
+      let cx = 0, cy = 0, cz = 0;
+      for (const n of noeuds) { cx += n.x; cy += n.y; cz += n.z || 0; }
+      cx /= noeuds.length; cy /= noeuds.length; cz /= noeuds.length;
+      let rayon = 0;
+      for (const n of noeuds) rayon = Math.max(rayon, Math.hypot(n.x - cx, n.y - cy, (n.z || 0) - cz) + n.r);
+      const H = hote.clientHeight;
+      const w = Math.max(80, hote.clientWidth - margins.left - margins.right);
+      const h = Math.max(80, H - margins.bottom);
+      // The sphere around the classes fits in the smaller side of the free part
+      const tanDemiFov = Math.tan(((cam.fov || 50) * Math.PI) / 360);
+      const demiAngle = Math.atan((tanDemiFov * Math.min(w, h)) / H);
+      const recul = Math.max(120, (rayon / Math.sin(demiAngle)) * 1.05);
+      // From the target towards the camera, then the right and the up of the screen
+      const t = ctrl2.target, p = cam.position;
+      const lb = Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z) || 1;
+      const bx = (p.x - t.x) / lb, by = (p.y - t.y) / lb, bz = (p.z - t.z) / lb;
+      const lr = Math.hypot(bz, bx) || 1;
+      const rx = bz / lr, rz = -bx / lr;
+      const ux = by * rz, uy = bz * rx - bx * rz, uz = -by * rx;
+      // The middle of the classes goes to the middle of the free part
+      const pixel = (2 * recul * tanDemiFov) / H;
+      const dx = ((margins.left - margins.right) / 2) * pixel;
+      const dy = (margins.bottom / 2) * pixel;
+      const cible = { x: cx - rx * dx - ux * dy, y: cy - uy * dy, z: cz - rz * dx - uz * dy };
+      g.cameraPosition(
+        { x: cible.x + bx * recul, y: cible.y + by * recul, z: cible.z + bz * recul },
+        cible,
+        ms
+      );
+    },
+    /* On DÉPLACE la caméra avec sa cible, au lieu de la faire pivoter sur
+       place : tourner la tête vers une voisine ferait basculer tout le
+       nuage sous les yeux, et l'on ne saurait plus d'où l'on vient. */
+    /* Les anneaux sont posés par la boucle d'image ; changer de thème ou
+       de sélection, en revanche, demande de repeindre les matériaux. */
+    majÉpingles: () => {},
+    rhabiller: () => { habits++; g.backgroundColor(TH.fond); },
+    viser: (n) => {
+      const cam = g.camera();
+      const ctrl2 = g.controls && g.controls();
+      if (!cam || !ctrl2 || !ctrl2.target) return;
+      const t = ctrl2.target;
+      const dx = n.x - t.x, dy = n.y - t.y, dz = (n.z || 0) - t.z;
+      g.cameraPosition(
+        { x: cam.position.x + dx, y: cam.position.y + dy, z: cam.position.z + dz },
+        { x: n.x, y: n.y, z: n.z || 0 },
+        500
+      );
+    },
+    ouverture: () => { setTimeout(() => cadrer(0), 60); setTimeout(() => cadrer(0), 400); },
+    detruire: () => {
+      vivant = false;
+      couche.innerHTML = "";
+      hote.removeEventListener("pointerdown", noterBouton, true);
+      hote.removeEventListener("pointermove", survolerLesLobes);
+      window.removeEventListener("pointerup", oublierBouton, true);
+      window.removeEventListener("pointercancel", oublierBouton, true);
+      if (g._destructor) g._destructor();
+    },
+  };
+}
+
+/* ---- La bascule ----------------------------------------------------
+   Les objets nœuds sont les MÊMES d'une vue à l'autre : leurs positions
+   survivent donc au changement. En passant à plat, la profondeur cesse
+   simplement d'être lue ; en passant en volume, la simulation la trouve
+   — c'est ce que fait l'application, où les deux dispositions sont
+   indépendantes. */
+let vue = null;
+let modeCourant = null;
+function basculer(m) {
+  if (modeCourant === m) return;
+  if (vue) vue.detruire();
+  hote.innerHTML = "";
+  modeCourant = m;
+  vue = m === "3d" ? monter3d() : monter2d();
+  if (vue.ouverture) vue.ouverture();
+  else setTimeout(() => vue.g.zoomToFit(0, 46), 0);
+  // DR site: a chosen lobe or module stays framed in the other view.
+  if (selectedGroup) {
+    const groupe = selectedGroup;
+    setTimeout(() => frameGroup(600), 450);
+    /* The flat layout keeps moving for a while after the switch: the group
+       is framed again once it has settled, unless something else was chosen. */
+    if (m === "2d") {
+      setTimeout(() => {
+        if (selectedGroup === groupe && !choisi && modeCourant === "2d") frameGroup(800);
+      }, 2200);
+    }
+  } else if (m === "2d") {
+    /* DR site: and so is the whole graph, which grows as it settles: it is
+       framed again then, unless the view has been moved in the meantime. */
+    const vueOuverte = vue;
+    let vueDeDépart = null;
+    setTimeout(() => { vueDeDépart = { k: vueOuverte.g.zoom(), ...vueOuverte.g.centerAt() }; }, 50);
+    setTimeout(() => {
+      if (vue !== vueOuverte || !vueDeDépart || selectedGroup || choisi) return;
+      const c = vue.g.centerAt();
+      if (vue.g.zoom() === vueDeDépart.k && c.x === vueDeDépart.x && c.y === vueDeDépart.y) vue.cadrer();
+    }, 2200);
+  }
+  for (const b of document.querySelectorAll("#vues button")) {
+    b.classList.toggle("actif", b.dataset.v === m);
+  }
+  document.getElementById("aide").textContent =
+    dire(m === "3d" ? "help3d" : "help2d");
+  /* La physique repart à froid : l'arrangement reçu est conservé, et rien
+     ne bouge tant que personne n'a touché à rien. */
+  energieJusqua = 0;
+}
+
+for (const b of document.querySelectorAll("#vues button")) {
+  b.addEventListener("click", () => basculer(b.dataset.v));
+}
+// DR site: with a lobe or module chosen, re-framing comes back to it.
+document.getElementById("recadrer").addEventListener("click", () => {
+  if (selectedGroup) frameGroup(500);
+  else if (vue) vue.cadrer();
+});
+const ro = new ResizeObserver(() => {
+  if (!vue) return;
+  vue.g.width(hote.clientWidth);
+  vue.g.height(hote.clientHeight);
+});
+ro.observe(hote);
+
+/* Une page qu'on a laissée dans un onglet ne doit pas faire tourner une
+   simulation pour personne. */
+document.addEventListener("visibilitychange", () => {
+  if (!vue || !vue.g.pauseAnimation) return;
+  if (document.hidden) vue.g.pauseAnimation();
+  else vue.g.resumeAnimation();
+});
+
+basculer(S.mode === "3d" ? "3d" : "2d");

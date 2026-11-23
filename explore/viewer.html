@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Graph · Digital Reference</title>
+    <!-- The graph of the Explore page, which ../explore.html shows in a frame so that the styles of the site and of the graph stay apart -->
+    <link rel="stylesheet" href="explore.css">
+</head>
+<body>
+    <div id="cadre">
+        <div id="toile"></div>
+        <div id="noms"></div>
+        <div id="recherche">
+            <input id="q" type="search" autocomplete="off" placeholder="Search for a class…" aria-label="Search for a class">
+            <ul id="resultats" hidden></ul>
+        </div>
+        <section id="groupes" aria-label="Lobes and modules">
+            <button id="groupes-tete" type="button" aria-expanded="true" aria-controls="groupes-corps"><span class="fleche">▾</span> Lobes &amp; modules</button>
+            <div id="groupes-corps">
+                <div id="groupes-types" role="group" aria-label="List">
+                    <button type="button" data-type="lobe" aria-pressed="true">Lobes</button>
+                    <button type="button" data-type="module" aria-pressed="false">Modules</button>
+                </div>
+                <ul id="groupes-liste"></ul>
+            </div>
+        </section>
+        <div id="legende" hidden>
+            <button id="legende-tete" type="button"><span class="fleche">▾</span> Legend</button>
+            <div id="legende-corps"></div>
+        </div>
+        <aside id="fiche" hidden>
+            <button id="fiche-x" type="button" aria-label="Close">✕</button>
+            <div id="fiche-corps"></div>
+        </aside>
+        <div id="pied">
+            <span id="compte"><b>Digital Reference</b></span>
+            <span id="vues">
+                <button type="button" data-v="2d">2D</button><button type="button" data-v="3d">3D</button>
+            </span>
+            <button id="recadrer" type="button">Re-frame</button>
+            <button id="plein" type="button">Full screen</button>
+            <button id="theme" type="button" title="Light or dark theme" aria-label="Switch theme">
+                <svg class="lune" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 10.3A5.7 5.7 0 0 1 5.7 2.8a5.9 5.9 0 1 0 7.5 7.5Z"/></svg>
+                <svg class="soleil" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.1"/><path d="M8 1v1.7M8 13.3V15M15 8h-1.7M2.7 8H1M12.9 3.1l-1.2 1.2M4.3 11.7l-1.2 1.2M12.9 12.9l-1.2-1.2M4.3 4.3 3.1 3.1"/></svg>
+            </button>
+            <span id="epingles" hidden><span id="epingles-nb"></span><button id="liberer" type="button">Unpin all</button></span>
+            <span id="aide"></span>
+        </div>
+        <div id="etat" role="status">Loading the Digital Reference…</div>
+    </div>
+    <script src="vendor/force-graph.min.js" defer></script>
+    <script src="vendor/3d-force-graph.min.js" defer></script>
+    <script src="scene.js" defer></script>
+    <script src="explore.js" defer></script>
+</body>
+</html>

@@ -34,7 +34,8 @@
             </div>
             <a href="namespaces.html" class="SlideInLeft ab" style="--delay: 1.32s">Namespaces</a>
             <a href="upd.html" class="SlideInLeft ab" style="--delay: 1.65s">Update</a>
-            <a href="https://dr.opaix.com//" target="_blank" class="SlideInLeft ab" style="--delay: 1.98s">3D graph visualization</a>
+            <a href="explore.html" class="SlideInLeft ab" style="--delay: 1.98s">Explore</a>
+            <a href="https://dr.opaix.com//" target="_blank" class="SlideInLeft ab" style="--delay: 2.31s">3D graph visualization</a>
         </nav>
     </header>
     <div class="bgheader"></div>
@@ -131,13 +132,14 @@
             <div class="map">
                 <h2 class="Map">Lobes of Digital Reference</h2>
                 <img src="Images/DR_15_lobes.png" class="mappng" alt="Digital Reference lobes">
-                <button type="button" id="fullScreenBtn" class="btnIndexPage">Open visualization on full screen</button>
-                <div class="webvowl-frame">
-                    <button type="button" id="closeBtn" class="close-button" aria-label="Close full screen visualization">X</button>
-                    <iframe id="mainIframe" height="700px"
-                        width="100%" class="webvowl" loading="lazy">
-                    </iframe>
+                <div class="explore-preview" id="explorePreview">
+                    <canvas aria-hidden="true"></canvas>
+                    <div class="explore-preview-action">
+                        <a href="explore.html" class="btnIndexPage">Explore</a>
+                    </div>
                 </div>
+                <a href="https://service.tib.eu/webvowl/#iri=https://raw.githubusercontent.com/tibonto/dr/master/DigitalReference.ttl"
+                    target="_blank" class="webvowl-link">Open in WebVOWL</a>
             </div>
         </div>
     </main>
@@ -148,6 +150,7 @@
                 <a href="lobes.html" class="Lobes">Lobes</a>
                 <a href="namespaces.html" class="Namespaces">Namespaces</a>
                 <a href="upd.html" class="Upd">Update</a>
+                <a href="explore.html" class="Explore">Explore</a>
             </nav>
         </div>
     </footer>
