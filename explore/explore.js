@@ -19,14 +19,14 @@ if (!S) {
   etat.classList.add("erreur");
   throw new Error("explore/scene.js did not load");
 }
-etat.remove();
+// DR site: the loading notice stays until the first view is shown (cf. ouvrirLaVue)
 /* DR site: the words of the page, in English (the export carries them in a
    "mots" block). */
 const M = {
   lang: "en",
   zeroSingulier: false,
   mots: {
-    noMatch: "No class by that name",
+    noMatch: "No class, lobe or module by that name",
     fullscreen: "Full screen",
     fullscreenExit: "Exit full screen",
     pin: "Pin",
@@ -35,8 +35,17 @@ const M = {
     unpinHint: "Hand this class back to the simulation",
     importedFrom: "imported from {source}",
     firstN: "The first {n}:",
-    help2d: "Drag to pan · scroll to zoom · drag or click a class",
-    help3d: "Right-click to rotate · left-click to pan · scroll to zoom · click a class",
+    help2d: "Drag to move · scroll to zoom · click a class",
+    help3d: "Drag to move · right-drag to turn · scroll to zoom · click a lobe name or a class",
+    helpTouch: "Drag to move · pinch to zoom · tap a class",
+    back: "Back to {name}",
+    subclassOf: "Subclass of",
+    subclasses_one: "{n} subclass",
+    subclasses_other: "{n} subclasses",
+    outgoing_one: "{n} outgoing relation",
+    outgoing_other: "{n} outgoing relations",
+    incoming_one: "{n} incoming relation",
+    incoming_other: "{n} incoming relations",
     pins_one: "{n} pinned",
     pins_other: "{n} pinned",
     instances_one: "{n} individual",
@@ -223,8 +232,8 @@ const PLAFOND_VOISINES = 80;
 function voisinesDe(id) {
   const out = [];
   for (const l of liensBruts) {
-    if (l.source === id) out.push({ sortant: true, rel: l.rel || "", autre: l.target });
-    else if (l.target === id) out.push({ sortant: false, rel: l.rel || "", autre: l.source });
+    if (l.source === id) out.push({ sortant: true, rel: l.rel || "", autre: l.target, genre: l.genre });
+    else if (l.target === id) out.push({ sortant: false, rel: l.rel || "", autre: l.source, genre: l.genre });
   }
   /* Rangées par relation puis par nom, et plafonnées à quatre-vingts :
      les deux règles du panneau de l'application. Un pôle d'ontologie en
@@ -235,23 +244,139 @@ function voisinesDe(id) {
   return out;
 }
 
+/* DR site: the parents of each class (its subClassOf relations), and the
+   line of first parents up to a root, eight levels at most. */
+const parentsDe = new Map();
+for (const l of liensBruts) {
+  if (l.genre !== "subclass" || l.source === l.target || !parId.has(l.target)) continue;
+  if (!parentsDe.has(l.source)) parentsDe.set(l.source, []);
+  parentsDe.get(l.source).push(l.target);
+}
+for (const parents of parentsDe.values()) {
+  parents.sort((a, b) => parId.get(a).label.localeCompare(parId.get(b).label));
+}
+function cheminDesParents(id) {
+  const chemin = [];
+  const vus = new Set([id]);
+  let courant = id;
+  while (chemin.length < 8) {
+    const parent = (parentsDe.get(courant) || []).find((p) => !vus.has(p));
+    if (!parent) break;
+    vus.add(parent);
+    chemin.unshift(parent);
+    courant = parent;
+  }
+  return chemin;
+}
+
+/* DR site: THE WAY BACK. The classes, lobes and modules opened one from
+   another are remembered (by their address), and the card offers to go
+   back to the previous one, as a browser does with pages. The trail starts
+   again when everything is closed. */
+const pasPrécédents = [];
+let enRetour = false;
+function noterLePas() {
+  if (enRetour) return;
+  const ici = adresseDuChoix();
+  if (ici && pasPrécédents[pasPrécédents.length - 1] !== ici) pasPrécédents.push(ici);
+  if (pasPrécédents.length > 60) pasPrécédents.shift();
+}
+function boutonRetour() {
+  const ici = adresseDuChoix();
+  while (pasPrécédents.length && pasPrécédents[pasPrécédents.length - 1] === ici) pasPrécédents.pop();
+  const là = pasPrécédents[pasPrécédents.length - 1];
+  const nom = là && nomDeLAdresse(là);
+  if (!nom) return null;
+  const b = bloc("button", "retour", "‹ " + dire("back", { name: nom }));
+  b.type = "button";
+  b.addEventListener("click", () => {
+    pasPrécédents.pop();
+    enRetour = true;
+    try {
+      appliquerLAdresse("#" + là, false);
+    } finally {
+      enRetour = false;
+    }
+  });
+  return b;
+}
+
+// DR site: a row of the card that opens another class
+function ligneVoisine(v, façon) {
+  const b = bloc("button", "voisine");
+  b.type = "button";
+  const autre = parId.get(v.autre);
+  const nom = autre ? autre.label : v.autre;
+  /* L'espace est DANS le span, comme dans l'application : deux
+     éléments collés faisaient lire « ←produit » d'un seul mot. */
+  if (façon === "sortant") {
+    b.appendChild(bloc("span", "voisine-rel", (v.rel || "") + " → "));
+    b.appendChild(document.createTextNode(nom));
+  } else if (façon === "entrant") {
+    b.appendChild(document.createTextNode(nom));
+    b.appendChild(bloc("span", "voisine-rel", " → " + (v.rel || "")));
+  } else {
+    const p = bloc("span", "pastille");
+    if (autre) p.style.background = couleurN(autre);
+    b.appendChild(p);
+    b.appendChild(document.createTextNode(nom));
+  }
+  b.addEventListener("click", () => { montrerFiche(v.autre); viserChoisi(); });
+  return b;
+}
+
+// DR site: a long definition is folded to a few lines, so that the relations stay near; the rest is one click away
+function ajouterDéfinition(texte) {
+  const p = bloc("p", "def", texte);
+  corps.appendChild(p);
+  if (texte.length <= 320) return;
+  p.classList.add("replie");
+  const plus = bloc("button", "plus", "Show more");
+  plus.type = "button";
+  plus.addEventListener("click", () => {
+    plus.textContent = p.classList.toggle("replie") ? "Show more" : "Show less";
+  });
+  corps.appendChild(plus);
+}
+
 function rhabillerTout() {
   if (vue && vue.rhabiller) vue.rhabiller();
 }
 
 function montrerFiche(id) {
   const n = id ? parId.get(id) : null;
+  if (n && id !== choisi) noterLePas();
   choisi = n ? id : null;
   rhabillerTout();
   if (!n) {
     /* DR site: closing a class comes back to the chosen lobe or module. */
-    if (!selectedGroup) panneau.hidden = true;
-    else if (!groupCardShown) showGroupCard();
+    if (!selectedGroup) {
+      panneau.hidden = true;
+      pasPrécédents.length = 0;
+    } else if (!groupCardShown) showGroupCard();
+    écrireLAdresse();
     return;
   }
   groupCardShown = false;
 
   corps.textContent = "";
+  const retour = boutonRetour();
+  if (retour) corps.appendChild(retour);
+  /* DR site: where the class sits in the hierarchy, from its root down to
+     its parent; a click opens a level. */
+  const chemin = cheminDesParents(id);
+  if (chemin.length) {
+    const ligne = bloc("div", "chemin");
+    if (chemin.length > 4) ligne.appendChild(document.createTextNode("… › "));
+    for (const parent of chemin.slice(-4)) {
+      const b = bloc("button", "lien-classe", parId.get(parent).label);
+      b.type = "button";
+      b.addEventListener("click", () => { montrerFiche(parent); viserChoisi(); });
+      ligne.appendChild(b);
+      ligne.appendChild(document.createTextNode(" › "));
+    }
+    corps.appendChild(ligne);
+  }
   corps.appendChild(bloc("h2", null, n.label));
   if (n.curie) {
     const c = bloc("div", "curie", n.curie);
@@ -286,7 +411,7 @@ function montrerFiche(id) {
     if (n.instances) rang2.appendChild(bloc("span", "badge", direN("instances", n.instances)));
     corps.appendChild(rang2);
   }
-  if (n.commentaire) corps.appendChild(bloc("p", "def", n.commentaire));
+  if (n.commentaire) ajouterDéfinition(n.commentaire);
 
   if (n.attributs && n.attributs.length) {
     corps.appendChild(bloc("h4", null, direN("attributes", n.attributs.length)));
@@ -303,31 +428,33 @@ function montrerFiche(id) {
   }
 
   const voisines = voisinesDe(id);
-  if (voisines.length) {
-    corps.appendChild(bloc("h4", null, direN("relations", voisines.length)));
-    /* Ce que la page NE porte PAS. Une classe peut tenir tout un pan de
-       l'ontologie et paraître isolée ici, faute d'avoir épinglé ses
-       voisines : le dire coûte une ligne et évite le contresens. */
-    if (n.horsPage) {
-      corps.appendChild(
-        bloc("p", "coupe", direN("offPage", n.horsPage))
-      );
-    }
-    if (voisines.length > PLAFOND_VOISINES) {
+  /* DR site: the hierarchy apart from the other relations, and each
+     relation written in its direction: "has demand → Demand Snapshot"
+     goes from this class, "Customer → purchases" comes to it. */
+  const hiérarchie = (v) => v.genre === "subclass" && v.autre !== id;
+  const sortantes = voisines.filter((v) => !hiérarchie(v) && v.sortant);
+  const entrantes = voisines.filter((v) => !hiérarchie(v) && !v.sortant);
+  const filles = voisines.filter((v) => hiérarchie(v) && !v.sortant);
+  const sections = [
+    [dire("subclassOf"), voisines.filter((v) => hiérarchie(v) && v.sortant), "classe"],
+    [direN("subclasses", filles.length), filles, "classe"],
+    [direN("outgoing", sortantes.length), sortantes, "sortant"],
+    [direN("incoming", entrantes.length), entrantes, "entrant"],
+  ];
+  for (const [titre, liste, façon] of sections) {
+    if (!liste.length) continue;
+    corps.appendChild(bloc("h4", null, titre));
+    /* Un pôle d'ontologie porte trois cents relations, et une liste de
+       trois cents boutons n'est pas une fiche : chaque liste est plafonnée. */
+    if (liste.length > PLAFOND_VOISINES) {
       corps.appendChild(bloc("p", "coupe", dire("firstN", { n: PLAFOND_VOISINES })));
     }
-    for (const v of voisines.slice(0, PLAFOND_VOISINES)) {
-      const b = bloc("button", "voisine");
-      b.type = "button";
-      /* L'espace est DANS le span, comme dans l'application : deux
-         éléments collés faisaient lire « ←produit » d'un seul mot. */
-      b.appendChild(bloc("span", "voisine-rel", (v.sortant ? "→ " : "← ") + (v.rel || "") + " "));
-      const autre = parId.get(v.autre);
-      b.appendChild(document.createTextNode(autre ? autre.label : v.autre));
-      b.addEventListener("click", () => { montrerFiche(v.autre); viserChoisi(); });
-      corps.appendChild(b);
-    }
+    for (const v of liste.slice(0, PLAFOND_VOISINES)) corps.appendChild(ligneVoisine(v, façon));
   }
+  /* Ce que la page NE porte PAS. Une classe peut tenir tout un pan de
+     l'ontologie et paraître isolée ici, faute d'avoir épinglé ses
+     voisines : le dire coûte une ligne et évite le contresens. */
+  if (n.horsPage) corps.appendChild(bloc("p", "coupe", direN("offPage", n.horsPage)));
 
   /* ÉPINGLER : le seul geste de la page qui change le graphe plutôt que
      la vue. Il est ici, au bas de la fiche, parce qu'il porte sur la
@@ -343,6 +470,7 @@ function montrerFiche(id) {
 
   panneau.hidden = false;
   panneau.scrollTop = 0;
+  écrireLAdresse();
 }
 
 function écrireÉtatÉpingle(bouton, id) {
@@ -383,6 +511,16 @@ document.getElementById("fiche-x").addEventListener("click", fermerLaFiche);
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape" || (ev.target.closest && ev.target.closest("#recherche"))) return;
   if (choisi || selectedGroup) fermerLaFiche();
+});
+// DR site: + and − zoom, / goes to the search field, as long as one is not typing
+document.addEventListener("keydown", (ev) => {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey || (ev.target.closest && ev.target.closest("input, textarea"))) return;
+  const bouton = { "+": "zoom-plus", "=": "zoom-plus", "-": "zoom-moins" }[ev.key];
+  if (bouton) document.getElementById(bouton).click();
+  else if (ev.key === "/") {
+    ev.preventDefault();
+    document.getElementById("q").focus();
+  }
 });
 
 /* ==================================================================
@@ -480,13 +618,16 @@ function groupBadge(type, name) {
 }
 
 function selectGroup(group) {
+  if (group && (group !== selectedGroup || choisi)) noterLePas();
   selectedGroup = group || null;
   choisi = null;
   groupCardShown = false;
   rhabillerTout();
   renderGroupList();
+  écrireLAdresse();
   if (!selectedGroup) {
     panneau.hidden = true;
+    pasPrécédents.length = 0;
     if (vue) vue.cadrer();
     return;
   }
@@ -499,6 +640,8 @@ function selectGroup(group) {
 function showGroupCard() {
   const group = selectedGroup;
   corps.textContent = "";
+  const retour = boutonRetour();
+  if (retour) corps.appendChild(retour);
   corps.appendChild(bloc("h2", null, group.name));
   const rang = bloc("div", "badges");
   const genre = bloc("span", "badge");
@@ -511,7 +654,7 @@ function showGroupCard() {
 
   if (group.type === "lobe") {
     const lobeClass = group.classId ? parId.get(group.classId) : null;
-    if (lobeClass && lobeClass.commentaire) corps.appendChild(bloc("p", "def", lobeClass.commentaire));
+    if (lobeClass && lobeClass.commentaire) ajouterDéfinition(lobeClass.commentaire);
     const actions = bloc("div", "fiche-actions");
     if (lobeClass) {
       const ouvrir = bloc("button", "epingler", "Open the " + lobeClass.label + " class");
@@ -527,9 +670,37 @@ function showGroupCard() {
     corps.appendChild(actions);
   }
 
+  /* DR site: what the group is tied to: for a lobe, the lobes its classes
+     have relations with; for a module, the lobes its classes belong to.
+     A click chooses one. */
+  const liés = group.type === "lobe" ? lobesLiés(group) : lobesDuModule(group);
+  if (liés.length) {
+    corps.appendChild(bloc("h4", null, group.type === "lobe" ? "Linked lobes" : "Lobes"));
+    const rangLiés = bloc("div", "badges");
+    for (const [autre, nombre] of liés) {
+      const b = groupBadge("lobe", autre.name);
+      b.title += " (" + direN(group.type === "lobe" ? "relations" : "classes", nombre) + ")";
+      const point = bloc("span", "pastille");
+      point.style.background = groupColour(autre);
+      b.appendChild(point);
+      b.appendChild(document.createTextNode(autre.name));
+      b.appendChild(bloc("span", "nb", nombre.toLocaleString(M.lang)));
+      rangLiés.appendChild(b);
+    }
+    corps.appendChild(rangLiés);
+  }
+
   corps.appendChild(bloc("h4", null, direN("classes", group.members.size)));
   const classes = Array.from(group.members, (id) => parId.get(id))
     .sort((a, b) => a.label.localeCompare(b.label, M.lang, { sensitivity: "base" }));
+  // DR site: classes sharing a name are told apart by their curie (or the namespace of their IRI)
+  const nomsVus = new Set();
+  const homonymes = new Set();
+  for (const n of classes) {
+    const nom = n.label.toLowerCase();
+    if (nomsVus.has(nom)) homonymes.add(nom);
+    nomsVus.add(nom);
+  }
   for (const n of classes) {
     const b = bloc("button", "voisine");
     b.type = "button";
@@ -537,12 +708,43 @@ function showGroupCard() {
     p.style.background = couleurN(n);
     b.appendChild(p);
     b.appendChild(document.createTextNode(n.label));
+    if (homonymes.has(n.label.toLowerCase())) {
+      b.appendChild(bloc("span", "homonyme", n.curie || n.id.replace(/[#/][^#/]*$/, "").split(/[#/]/).pop()));
+    }
+    if (n.curie) b.title = n.curie;
     b.addEventListener("click", () => { montrerFiche(n.id); viserChoisi(); });
     corps.appendChild(b);
   }
   panneau.hidden = false;
   panneau.scrollTop = 0;
   groupCardShown = true;
+}
+
+// The lobes linked to a lobe, by the number of relations between their classes
+function lobesLiés(group) {
+  const nombres = new Map();
+  for (const l of liensBruts) {
+    const dedans = group.members.has(l.source);
+    if (dedans === group.members.has(l.target)) continue;
+    const autre = parId.get(dedans ? l.target : l.source);
+    for (const nom of (autre && autre.lobes) || []) nombres.set(nom, (nombres.get(nom) || 0) + 1);
+  }
+  return classerLesLobes(nombres);
+}
+// The lobes of the classes of a module, by number of classes
+function lobesDuModule(group) {
+  const nombres = new Map();
+  for (const id of group.members) {
+    for (const nom of parId.get(id).lobes || []) nombres.set(nom, (nombres.get(nom) || 0) + 1);
+  }
+  return classerLesLobes(nombres);
+}
+function classerLesLobes(nombres) {
+  return [...nombres]
+    .filter(([nom]) => groupsByType.lobe.has(nom))
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 8)
+    .map(([nom, nombre]) => [groupsByType.lobe.get(nom), nombre]);
 }
 
 /* The part of the graph the panels leave free: on a wide screen the list
@@ -565,6 +767,12 @@ function frameGroup(ms) {
   if (!vue || !selectedGroup) return;
   const members = selectedGroup.members;
   vue.frameNodes((n) => members.has(n.id), ms, freeMargins());
+}
+// A class with its neighbours, big enough for their names to be read (a search, an address)
+function frameChoisi(ms) {
+  if (!vue || !choisi) return;
+  const voisins = voisinage.get(choisi);
+  vue.frameNodes((n) => n.id === choisi || (!!voisins && voisins.has(n.id)), ms, freeMargins());
 }
 
 /* DR site: the middle button turns the graph; without this the browser
@@ -596,29 +804,42 @@ document.addEventListener("pointerup", (ev) => {
      module are named at any zoom;
    - and a name is never written over another one: the less important
      one waits until there is room.
+   Names are chips (a dot of the colour and the name, on a pale ground)
+   with room around them, never under the panels and buttons, and only a
+   score or so at once (cf. placeLabels); the class under the pointer is
+   always named, and relations are named for the chosen class only.
    Each view works out where its names would go, in screen pixels; the
    choice is made here. ============================================== */
 // A class is named once its radius times the zoom reaches this (zoom 1: the whole graph in view)
 const CLASS_NAME_SIZE = 18;
 // The lobe names fade out between these zooms, as the class names take over
 const LOBE_NAMES_FADE = [1.3, 2];
-// Relations with a name of their own (a few) are named from this zoom
-const LINK_NAME_ZOOM = 2.5;
 const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-const CLASS_FONT = (S.policeNoeud || 15) + "px " + FONT_FAMILY;
+/* DR site: class names are written as small chips (a dot of the class's
+   colour and the name, on a pale ground), which read over the relations
+   and keep apart from one another. */
+const CHIP_FONT_SIZE = 12.5;
+const CLASS_FONT = CHIP_FONT_SIZE + "px " + FONT_FAMILY;
+const CHOSEN_FONT = "bold 13.5px " + FONT_FAMILY;
+const CHIP_PAD = 7, CHIP_DOT = 7, CHIP_GAP = 5, CHIP_HEIGHT = 20;
+const CHIP_EXTRA = 2 * CHIP_PAD + CHIP_DOT + CHIP_GAP;
 const LINK_FONT = (S.policeLien || 12) + "px " + FONT_FAMILY;
-const LOBE_FONT_SIZE = 16;
+const LOBE_FONT_SIZE = 14;
 const LOBE_FONT = "bold " + LOBE_FONT_SIZE + "px " + FONT_FAMILY;
 // The coloured dot before a lobe name, and the gap after it
-const LOBE_DOT = 15;
+const LOBE_DOT = 14;
+// The ground around a lobe name, on either side, and its height
+const LOBE_PAD = 8, LOBE_HEIGHT = LOBE_FONT_SIZE + 9;
 
 const textMeasure = document.createElement("canvas").getContext("2d");
 function textWidth(text, font) {
   textMeasure.font = font;
   return textMeasure.measureText(text).width;
 }
-const classNameWidth = (n) => (n.__largeurNom === undefined ? (n.__largeurNom = textWidth(n.label, CLASS_FONT)) : n.__largeurNom);
-const lobeNameWidth = (group) => (group.nameWidth === undefined ? (group.nameWidth = textWidth(group.name, LOBE_FONT) + LOBE_DOT) : group.nameWidth);
+// The width of a class chip, and of the chosen class's one (bold)
+const classNameWidth = (n) => (n.__largeurNom === undefined ? (n.__largeurNom = textWidth(n.label, CLASS_FONT) + CHIP_EXTRA) : n.__largeurNom);
+const chosenNameWidth = (n) => textWidth(n.label, CHOSEN_FONT) + CHIP_EXTRA;
+const lobeNameWidth = (group) => (group.nameWidth === undefined ? (group.nameWidth = textWidth(group.name, LOBE_FONT) + LOBE_DOT + 2 * LOBE_PAD) : group.nameWidth);
 
 const lobeNamesAlpha = (zoom) =>
   Math.max(0, Math.min(1, (LOBE_NAMES_FADE[1] - zoom) / (LOBE_NAMES_FADE[1] - LOBE_NAMES_FADE[0])));
@@ -635,9 +856,12 @@ function lobeNamed(group) {
   return !selectedGroup || selectedGroup === group;
 }
 
-// 0: the chosen class, always named; 2: the classes a choice lights up; 3: the others, once big enough
+// DR site: the class under the pointer (cf. onNodeHover in both views), whose name is always written
+let survolé = null;
+
+// 0: the chosen class and the one under the pointer, always named; 2: the classes a choice lights up; 3: the others, once big enough
 function classTier(n) {
-  if (n.id === choisi) return 0;
+  if (n.id === choisi || n.id === survolé) return 0;
   return choisi || selectedGroup ? 2 : 3;
 }
 
@@ -686,38 +910,63 @@ function currentLobeCores(en3d) {
    weight, x, y (centre), w, h, offsets? } in pixels; a name with offsets
    may move by one of them (in order) when its place is taken. Returns the
    names placed, moved to their place, and the place of each by key, to
-   give back at the next image. */
+   give back at the next image.
+   DR site: the names keep some room around them, none is written under
+   the panels and buttons over the graph (obstacles) nor across the edge
+   of the canvas (area: { w, h }), and at most `budget` names of classes
+   and relations are written at once (the chosen class, the one under the
+   pointer and the lobe names do not count): a few names that can be read
+   say more than a wall of them. */
 const LABEL_CELL = 64;
-function placeLabels(candidates, previous) {
+const LABEL_ROOM_X = 9, LABEL_ROOM_Y = 5;
+function placeLabels(candidates, previous, obstacles, budget, area) {
   const importance = (c) => c.weight * (previous.has(c.key) ? 1.5 : 1);
   candidates.sort((a, b) => a.tier - b.tier || importance(b) - importance(a));
   const grid = new Map();
+  const remember = (box) => {
+    for (let a = Math.floor(box.left / LABEL_CELL); a <= Math.floor(box.right / LABEL_CELL); a++) {
+      for (let b = Math.floor(box.top / LABEL_CELL); b <= Math.floor(box.bottom / LABEL_CELL); b++) {
+        const cell = a + "," + b;
+        if (!grid.has(cell)) grid.set(cell, []);
+        grid.get(cell).push(box);
+      }
+    }
+  };
+  for (const o of obstacles || []) remember(o);
   const placed = [];
   const places = new Map();
+  let counted = 0;
   for (const c of candidates) {
+    if (c.tier >= 2 && budget !== undefined && counted >= budget) continue;
     const offsets = c.offsets || [[0, 0]];
     const order = offsets.map((offset, i) => i);
     const before = previous.get(c.key);
     if (before > 0 && before < offsets.length) order.unshift(order.splice(before, 1)[0]);
     for (const i of order) {
       const x = c.x + offsets[i][0], y = c.y + offsets[i][1];
-      const box = { left: x - c.w / 2 - 3, right: x + c.w / 2 + 3, top: y - c.h / 2 - 1, bottom: y + c.h / 2 + 1 };
-      const cells = [];
-      for (let a = Math.floor(box.left / LABEL_CELL); a <= Math.floor(box.right / LABEL_CELL); a++) {
-        for (let b = Math.floor(box.top / LABEL_CELL); b <= Math.floor(box.bottom / LABEL_CELL); b++) cells.push(a + "," + b);
-      }
+      // The lobe names, on their own ground, may come closer to one another
+      const roomX = c.kind === "lobe" ? 3 : LABEL_ROOM_X, roomY = c.kind === "lobe" ? 2 : LABEL_ROOM_Y;
+      const box = { left: x - c.w / 2 - roomX, right: x + c.w / 2 + roomX, top: y - c.h / 2 - roomY, bottom: y + c.h / 2 + roomY };
       const covers = (o) => o.left < box.right && box.left < o.right && o.top < box.bottom && box.top < o.bottom;
-      if (c.tier > 0 && cells.some((cell) => grid.has(cell) && grid.get(cell).some(covers))) continue;
-      for (const cell of cells) {
-        if (!grid.has(cell)) grid.set(cell, []);
-        grid.get(cell).push(box);
+      if (c.tier > 0) {
+        if (area && (box.left < 0 || box.top < 0 || box.right > area.w || box.bottom > area.h)) continue;
+        let taken = false;
+        for (let a = Math.floor(box.left / LABEL_CELL); a <= Math.floor(box.right / LABEL_CELL) && !taken; a++) {
+          for (let b = Math.floor(box.top / LABEL_CELL); b <= Math.floor(box.bottom / LABEL_CELL) && !taken; b++) {
+            const cell = grid.get(a + "," + b);
+            if (cell && cell.some(covers)) taken = true;
+          }
+        }
+        if (taken) continue;
       }
+      remember(box);
       c.dx = offsets[i][0];
       c.dy = offsets[i][1];
       c.x = x;
       c.y = y;
       places.set(c.key, i);
       placed.push(c);
+      if (c.tier >= 2) counted++;
       break;
     }
   }
@@ -725,6 +974,32 @@ function placeLabels(candidates, previous) {
 }
 // Where a lobe name may go when its own place is taken: above, below, then on either side
 const lobeNameOffsets = (w, h) => [[0, 0], [0, -h - 2], [0, h + 2], [w / 2 + 6, 0], [-w / 2 - 6, 0]];
+
+/* DR site: the panels and buttons that lie over the graph (the search, the
+   lists, the card, the zoom buttons, the bar at the bottom…), in pixels of
+   the canvas: no name is written under them. Measured a few times a second. */
+const PANNEAUX_SUR_LE_GRAPHE = ["recherche", "groupes", "legende", "fiche", "zoom", "pied", "astuce"];
+let zonesPrises = [], zonesPrisesQuand = -Infinity;
+function zonesOccupées() {
+  const maintenant = performance.now();
+  if (maintenant - zonesPrisesQuand < 250) return zonesPrises;
+  zonesPrisesQuand = maintenant;
+  const o = hote.getBoundingClientRect();
+  zonesPrises = [];
+  for (const id of PANNEAUX_SUR_LE_GRAPHE) {
+    const el = document.getElementById(id);
+    if (!el || el.hidden) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) continue;
+    zonesPrises.push({ left: r.left - o.left, right: r.right - o.left, top: r.top - o.top, bottom: r.bottom - o.top });
+  }
+  return zonesPrises;
+}
+// How many names of classes at once: about one for 36,000 square pixels of graph, a few more for a choice
+function budgetDeNoms() {
+  const parAire = Math.round((hote.clientWidth * hote.clientHeight) / 36000);
+  return Math.round(Math.max(6, Math.min(30, parAire)) * (choisi || selectedGroup ? 1.4 : 1));
+}
 
 /* ==================================================================
    CHERCHER UNE CLASSE.
@@ -753,6 +1028,10 @@ const repliés = S.noeuds.map((n) => ({
   cle: sansAccents(n.label) + " " + sansAccents(n.curie),
 }));
 const PLAFOND_RESULTATS = 14;
+// DR site: the lobes and the modules are found too, before the classes
+const groupesRepliés = [...groupsByType.lobe.values(), ...groupsByType.module.values()]
+  .map((g) => ({ g, cle: sansAccents(g.name) }));
+const PLAFOND_GROUPES = 3;
 
 const champ = document.getElementById("q");
 const listeRes = document.getElementById("resultats");
@@ -761,6 +1040,10 @@ function chercher(texte) {
   const q = sansAccents(texte).trim();
   listeRes.textContent = "";
   if (!q) { listeRes.hidden = true; return; }
+  const groupes = groupesRepliés
+    .filter((r) => r.cle.startsWith(q) || r.cle.includes(" " + q))
+    .slice(0, PLAFOND_GROUPES)
+    .map((r) => r.g);
   /* Ce qui COMMENCE par ce qu'on tape d'abord : en tapant « test », on
      veut « TestContact » avant « ParameterTest992 ». */
   const debut = [], dedans = [];
@@ -770,18 +1053,34 @@ function chercher(texte) {
     (i === 0 || r.cle[i - 1] === " " ? debut : dedans).push(r.n);
     if (debut.length >= PLAFOND_RESULTATS) break;
   }
-  const trouvés = debut.concat(dedans).slice(0, PLAFOND_RESULTATS);
-  if (!trouvés.length) {
+  const trouvés = debut.concat(dedans).slice(0, PLAFOND_RESULTATS - groupes.length);
+  if (!trouvés.length && !groupes.length) {
     listeRes.appendChild(bloc("li", "rien", dire("noMatch")));
     listeRes.hidden = false;
     return;
+  }
+  for (const g of groupes) {
+    const li = document.createElement("li");
+    const b = bloc("button", "r-groupe");
+    b.type = "button";
+    const point = bloc("span", "pastille");
+    point.style.background = groupColour(g);
+    b.appendChild(point);
+    b.appendChild(bloc("span", "r-label", g.name));
+    b.appendChild(bloc("span", "r-curie", g.type === "lobe" ? "Lobe" : "Module"));
+    b.addEventListener("click", () => { selectGroup(g); fermerLaRecherche(); });
+    li.appendChild(b);
+    listeRes.appendChild(li);
   }
   for (const n of trouvés) {
     const li = document.createElement("li");
     const b = bloc("button", null);
     b.type = "button";
     b.appendChild(bloc("span", "r-label", n.label));
-    if (n.curie) b.appendChild(bloc("span", "r-curie", n.curie));
+    if (n.curie) {
+      b.appendChild(bloc("span", "r-curie", n.curie));
+      b.title = n.curie;
+    }
     b.addEventListener("click", () => { ouvrirDepuisLaRecherche(n.id); });
     li.appendChild(b);
     listeRes.appendChild(li);
@@ -789,11 +1088,16 @@ function chercher(texte) {
   listeRes.hidden = false;
 }
 
-function ouvrirDepuisLaRecherche(id) {
-  montrerFiche(id);
-  viserChoisi();
+function fermerLaRecherche() {
   listeRes.hidden = true;
   champ.blur();
+}
+
+// DR site: a class found is framed with its neighbours, rather than only brought to the middle
+function ouvrirDepuisLaRecherche(id) {
+  montrerFiche(id);
+  frameChoisi(700);
+  fermerLaRecherche();
 }
 
 champ.addEventListener("input", () => chercher(champ.value));
@@ -802,7 +1106,19 @@ champ.addEventListener("keydown", (ev) => {
   else if (ev.key === "Enter") {
     const premier = listeRes.querySelector("button");
     if (premier) premier.click();
+  } else if (ev.key === "ArrowDown") {
+    // DR site: the arrows go through the results, Escape comes back to the field
+    const premier = listeRes.querySelector("button");
+    if (premier) { ev.preventDefault(); premier.focus(); }
   }
+});
+listeRes.addEventListener("keydown", (ev) => {
+  const boutons = [...listeRes.querySelectorAll("button")];
+  const i = boutons.indexOf(document.activeElement);
+  if (i < 0) return;
+  if (ev.key === "ArrowDown" && i < boutons.length - 1) { ev.preventDefault(); boutons[i + 1].focus(); }
+  else if (ev.key === "ArrowUp") { ev.preventDefault(); (i > 0 ? boutons[i - 1] : champ).focus(); }
+  else if (ev.key === "Escape") { ev.preventDefault(); champ.focus(); }
 });
 /* Un clic ailleurs referme la liste — mais pas un clic DANS la liste,
    qui doit d'abord ouvrir la classe. */
@@ -1037,7 +1353,9 @@ function reglagesCommuns(g) {
   return g
     .backgroundColor(S.fond)
     .nodeId("id")
-    .nodeLabel((n) => n.label)
+    // DR site: the class under the pointer gets its chip (cf. classTier) instead of a floating tooltip
+    .nodeLabel(() => "")
+    .onNodeHover((n) => { survolé = n ? n.id : null; })
     .cooldownTicks(Infinity)
     /* ET LE TEMPS AUSSI. La bibliothèque arrête son moteur au bout de
        quinze secondes — c'est sa valeur par défaut, faite pour un layout
@@ -1163,7 +1481,7 @@ function monter2d() {
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
     ctx.miterLimit = 2;
-    const police = (S.policeNoeud || 15) / echelle;
+    const police = CHIP_FONT_SIZE / echelle;
     const policeLien = (S.policeLien || 12) / echelle;
 
     /* DR site: the names are chosen in screen pixels (cf. WHICH NAMES TO
@@ -1185,8 +1503,8 @@ function monter2d() {
         const p = àLÉcran(x, y);
         if (!p) continue;
         candidats.push({ kind: "lobe", key: "lobe:" + group.name, group, tier: 1, weight: group.members.size,
-          x: p.x, y: p.y, w: lobeNameWidth(group), h: LOBE_FONT_SIZE + 4, gx: x, gy: y, alpha: fondu,
-          offsets: lobeNameOffsets(lobeNameWidth(group), LOBE_FONT_SIZE + 4) });
+          x: p.x, y: p.y, w: lobeNameWidth(group), h: LOBE_HEIGHT, gx: x, gy: y, alpha: fondu,
+          offsets: lobeNameOffsets(lobeNameWidth(group), LOBE_HEIGHT) });
       }
     }
     if (zoom) {
@@ -1197,9 +1515,9 @@ function monter2d() {
         if (typeof n.x !== "number" || voiléN(n.id)) continue;
         const tier = classTier(n);
         if (tier === 3 && n.r * zoom < CLASS_NAME_SIZE) continue;
-        const largeur = classNameWidth(n);
+        const largeur = n.id === choisi ? chosenNameWidth(n) : classNameWidth(n);
         let x = n.x, y = n.y;
-        const ecart = n.r + 2 / echelle + police * 0.6;
+        const ecart = n.r + (3 + CHIP_HEIGHT / 2) / echelle;
         if (n.lpos === 1) y = n.y - ecart;
         else if (n.lpos === 2) x = n.x + largeur / echelle / 2 + n.r + 3 / echelle;
         else if (n.lpos === 3) x = n.x - largeur / echelle / 2 - n.r - 3 / echelle;
@@ -1207,11 +1525,11 @@ function monter2d() {
         const p = àLÉcran(x, y);
         if (!p) continue;
         candidats.push({ kind: "classe", key: n.id, text: n.label, tier, weight: n.r + (n.lpos !== undefined ? 20 : 0),
-          x: p.x, y: p.y, w: largeur, h: (S.policeNoeud || 15) + 3, gx: x, gy: y });
+          x: p.x, y: p.y, w: largeur, h: CHIP_HEIGHT, gx: x, gy: y });
       }
       for (const l of g.graphData().links) {
-        if (!l.nom || voiléL(l)) continue;
-        if (!choisi && !selectedGroup && zoom < LINK_NAME_ZOOM) continue;
+        // DR site: the names of relations are those of the chosen class only
+        if (!l.nom || !choisi || voiléL(l)) continue;
         const a = l.source, b = l.target;
         if (!a || typeof a.x !== "number" || !b || typeof b.x !== "number") continue;
         const t = l.lt === undefined ? 0.5 : l.lt;
@@ -1240,44 +1558,72 @@ function monter2d() {
           x: p.x, y: p.y, w: textWidth(l.nom, LINK_FONT), h: (S.policeLien || 12) + 3, gx: mx, gy: my });
       }
     }
-    const { placed: écrits, places } = placeLabels(candidats, écritsAvant);
+    const { placed: écrits, places } = placeLabels(candidats, écritsAvant, zonesOccupées(), budgetDeNoms(),
+      { w: largeurToile, h: hauteurToile });
     écritsAvant = places;
     // A lobe name that is fading out is no longer clicked instead of the class under it
     lobesÉcrits = écrits.filter((c) => c.kind === "lobe" && c.alpha >= 0.5);
 
-    ctx.font = police + "px " + FONT_FAMILY;
-    ctx.lineWidth = 3 / echelle;
-    ctx.strokeStyle = TH.halo;
-    ctx.fillStyle = TH.encre;
+    // DR site: the pale ground of a name, with round ends
+    const fondDeNom = (gauche, haut, largeur, hauteur) => {
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(gauche, haut, largeur, hauteur, hauteur / 2);
+      else ctx.rect(gauche, haut, largeur, hauteur);
+      ctx.fill();
+    };
+    // The classes: a chip with a dot of the class's colour, the chosen one in bold and ringed
+    ctx.textAlign = "left";
     for (const c of écrits) {
       if (c.kind !== "classe") continue;
-      ctx.strokeText(c.text, c.gx, c.gy);
-      ctx.fillText(c.text, c.gx, c.gy);
+      const n = parId.get(c.key);
+      const choisie = c.key === choisi;
+      const largeur = c.w / echelle, hauteur = CHIP_HEIGHT / echelle;
+      const gauche = c.gx - largeur / 2;
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = TH.halo;
+      fondDeNom(gauche, c.gy - hauteur / 2, largeur, hauteur);
+      ctx.globalAlpha = 1;
+      if (choisie) {
+        ctx.lineWidth = 1.5 / echelle;
+        ctx.strokeStyle = TH.encre;
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(gauche + (CHIP_PAD + CHIP_DOT / 2) / echelle, c.gy, CHIP_DOT / 2 / echelle, 0, 2 * Math.PI);
+      ctx.fillStyle = n ? couleurN(n) : TH.encre;
+      ctx.fill();
+      ctx.font = choisie ? "bold " + 13.5 / echelle + "px " + FONT_FAMILY : police + "px " + FONT_FAMILY;
+      ctx.fillStyle = TH.encre;
+      ctx.fillText(c.text, gauche + (CHIP_PAD + CHIP_DOT + CHIP_GAP) / echelle, c.gy);
     }
+    ctx.textAlign = "center";
     ctx.font = policeLien + "px " + FONT_FAMILY;
     ctx.lineWidth = 2.5 / echelle;
+    ctx.strokeStyle = TH.halo;
     ctx.fillStyle = TH.encreLien;
     for (const c of écrits) {
       if (c.kind !== "relation") continue;
       ctx.strokeText(c.text, c.gx, c.gy);
       ctx.fillText(c.text, c.gx, c.gy);
     }
-    // The lobe names: a dot of the lobe's colour, then the name
+    // The lobe names: a chip too, bigger, with a dot of the lobe's colour
     ctx.font = "bold " + LOBE_FONT_SIZE / echelle + "px " + FONT_FAMILY;
-    ctx.lineWidth = 4 / echelle;
     ctx.textAlign = "left";
     for (const c of écrits) {
       if (c.kind !== "lobe") continue;
       const gauche = c.gx + (c.dx - c.w / 2) / echelle;
       const milieu = c.gy + c.dy / echelle;
+      const hauteur = LOBE_HEIGHT / echelle;
+      ctx.globalAlpha = c.alpha * 0.92;
+      ctx.fillStyle = TH.halo;
+      fondDeNom(gauche, milieu - hauteur / 2, c.w / echelle, hauteur);
       ctx.globalAlpha = c.alpha;
       ctx.beginPath();
-      ctx.arc(gauche + 4.5 / echelle, milieu, 4.5 / echelle, 0, 2 * Math.PI);
+      ctx.arc(gauche + (LOBE_PAD + 4) / echelle, milieu, 4 / echelle, 0, 2 * Math.PI);
       ctx.fillStyle = groupColour(c.group);
       ctx.fill();
       ctx.fillStyle = TH.encre;
-      ctx.strokeText(c.group.name, gauche + LOBE_DOT / echelle, milieu);
-      ctx.fillText(c.group.name, gauche + LOBE_DOT / echelle, milieu);
+      ctx.fillText(c.group.name, gauche + (LOBE_PAD + LOBE_DOT) / echelle, milieu);
     }
     ctx.globalAlpha = 1;
   });
@@ -1414,6 +1760,8 @@ function monter2d() {
     g,
     cadrer: () => g.zoomToFit(400, 46),
     viser: (n) => g.centerAt(n.x, n.y, 500),
+    // DR site: the + and − buttons
+    zoomer: (f) => g.zoom(g.zoom() * f, 250),
     /* DR site: frame some classes in the part of the canvas that the
        panels leave free. */
     frameNodes: (filtre, ms, margins) => {
@@ -1652,8 +2000,14 @@ function monter3d() {
       item.pastille = bloc("span", "pastille");
       el.appendChild(item.pastille);
       el.appendChild(document.createTextNode(c.group.name));
+    } else if (c.kind === "classe") {
+      // DR site: a chip, with a dot of the class's colour (cf. WHICH NAMES TO WRITE)
+      el.className = "nom";
+      item.pastille = bloc("span", "pastille");
+      el.appendChild(item.pastille);
+      el.appendChild(document.createTextNode(c.text));
     } else {
-      el.className = c.kind === "relation" ? "nom relation" : "nom";
+      el.className = "nom relation";
       el.textContent = c.text;
     }
     el.style.display = "none";
@@ -1697,8 +2051,8 @@ function monter3d() {
         for (const n of core) { x += n.x; y += n.y; z += n.z || 0; }
         if (!projeter(cam, l, h, x / core.length, y / core.length, z / core.length, ou) || !dedans()) continue;
         candidats.push({ kind: "lobe", key: "lobe:" + group.name, group, tier: 1, weight: group.members.size,
-          x: ou.x, y: ou.y, w: lobeNameWidth(group), h: LOBE_FONT_SIZE + 4, opacity: fondu,
-          offsets: lobeNameOffsets(lobeNameWidth(group), LOBE_FONT_SIZE + 4) });
+          x: ou.x, y: ou.y, w: lobeNameWidth(group), h: LOBE_HEIGHT, opacity: fondu,
+          offsets: lobeNameOffsets(lobeNameWidth(group), LOBE_HEIGHT) });
       }
     }
     if (zoom) {
@@ -1710,14 +2064,21 @@ function monter3d() {
         const tier = classTier(n);
         if (!projeter(cam, l, h, n.x, n.y, n.z || 0, ou) || !dedans()) continue;
         if (tier === 3 && n.r * Math.min(zoom, reculEnsemble / ou.d) < CLASS_NAME_SIZE) continue;
+        /* DR site: the names of the classes a choice lights up stay plain;
+           the others pale with the distance, and the far ones are left
+           out, so that the names written are those of the classes near. */
+        const pâleur = tier <= 2 ? 1 : opacité();
+        if (pâleur < 0.35) continue;
         const sous = (n.r * pxParUnite) / ou.d + 7;
-        candidats.push({ kind: "classe", key: n.id, text: n.label, tier, weight: n.r + (n.lpos !== undefined ? 20 : 0),
-          x: ou.x, y: ou.y + sous + 9, w: classNameWidth(n), h: (S.policeNoeud || 15) + 3,
-          transform: "translate(-50%," + sous + "px) translate(" + ou.x + "px," + ou.y + "px)", opacity: opacité() });
+        candidats.push({ kind: "classe", key: n.id, text: n.label, tier, node: n,
+          weight: (n.r + (n.lpos !== undefined ? 20 : 0)) * (reculEnsemble ? reculEnsemble / ou.d : 1),
+          x: ou.x, y: ou.y + sous + CHIP_HEIGHT / 2, w: n.id === choisi ? chosenNameWidth(n) : classNameWidth(n), h: CHIP_HEIGHT,
+          transform: "translate(-50%," + sous + "px) translate(" + ou.x + "px," + ou.y + "px)", opacity: pâleur });
       }
       for (const r of liensNommés) {
         const a = r.a, b = r.b;
-        if (typeof a.x !== "number" || typeof b.x !== "number" || voiléL(r.lien)) continue;
+        // DR site: the names of relations are those of the chosen class only
+        if (!choisi || typeof a.x !== "number" || typeof b.x !== "number" || voiléL(r.lien)) continue;
         let x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, z = ((a.z || 0) + (b.z || 0)) / 2;
         /* Sur SA courbe quand plusieurs relations relient les deux mêmes
            classes : le milieu d'une Bézier quadratique est à mi-chemin du
@@ -1729,12 +2090,11 @@ function monter3d() {
           else { x -= (r.c * dz) / 2; z += (r.c * dx) / 2; }
         }
         if (!projeter(cam, l, h, x, y, z, ou) || !dedans()) continue;
-        if (!choisi && !selectedGroup && Math.min(zoom, reculEnsemble / ou.d) < LINK_NAME_ZOOM) continue;
         candidats.push({ kind: "relation", key: r.key, text: r.lien.nom, tier: 4, weight: 1,
           x: ou.x, y: ou.y, w: textWidth(r.lien.nom, LINK_FONT), h: (S.policeLien || 12) + 3, opacity: opacité() });
       }
     }
-    const { placed: écrits, places } = placeLabels(candidats, écritsAvant);
+    const { placed: écrits, places } = placeLabels(candidats, écritsAvant, zonesOccupées(), budgetDeNoms(), { w: l, h });
     // A lobe name that is fading out is no longer clicked instead of the class under it
     lobesÉcrits = écrits.filter((c) => c.kind === "lobe" && c.opacity >= 0.5);
     if (lobeSurvolé && !lobesÉcrits.some((c) => libellés.get(c.key).el === lobeSurvolé)) {
@@ -1747,8 +2107,12 @@ function monter3d() {
       item.el.style.transform = c.transform || "translate(-50%,-50%) translate(" + c.x + "px," + c.y + "px)";
       item.el.style.opacity = String(c.opacity);
       if (item.pastille) {
-        const couleur = groupColour(c.group);
+        const couleur = c.kind === "lobe" ? groupColour(c.group) : couleurN(c.node);
         if (item.couleur !== couleur) { item.pastille.style.background = couleur; item.couleur = couleur; }
+      }
+      if (c.kind === "classe") {
+        const choisie = c.key === choisi;
+        if (item.choisie !== choisie) { item.el.classList.toggle("choisi", choisie); item.choisie = choisie; }
       }
     }
     for (const [key, item] of libellés) {
@@ -1788,8 +2152,11 @@ function monter3d() {
 
   const ou = { x: 0, y: 0, d: 1 };
   let vivant = true;
+  // DR site: asleep (cf. SLEEP), nothing moves on the screen: the loop waits to be woken up
+  let replacerEnAttente = false;
   function replacer() {
     if (!vivant) return;
+    if (endormi) { replacerEnAttente = true; return; }
     if (habitsPosés !== habits) habiller();
     if (épinglés.size) tenirLesÉpingles();
     const cam = g.camera();
@@ -1858,7 +2225,27 @@ function monter3d() {
       g.cameraPosition(arrivee, cibleArrivee, ms);
       return;
     }
-    g.zoomToFit(ms === undefined ? 0 : ms, 60);
+    /* DR site: fitted on the places of the classes rather than on the drawn
+       spheres (what zoomToFit measures): in a tab opened in the background
+       nothing has been drawn yet, everything measured as one sphere in the
+       middle, and the graph opened from a few steps away. The camera aims at
+       the middle of the classes, far enough for all of them to fit. */
+    const camFit = g.camera();
+    const noeudsFit = g.graphData().nodes.filter((n) => typeof n.x === "number");
+    if (camFit && noeudsFit.length) {
+      let cx = 0, cy = 0, cz = 0;
+      for (const n of noeudsFit) { cx += n.x; cy += n.y; cz += n.z || 0; }
+      cx /= noeudsFit.length; cy /= noeudsFit.length; cz /= noeudsFit.length;
+      let rayon = 0;
+      for (const n of noeudsFit) rayon = Math.max(rayon, Math.hypot(n.x - cx, n.y - cy, (n.z || 0) - cz) + (n.r || 0));
+      const H = Math.max(1, hote.clientHeight);
+      const tanDemiFov = Math.tan(((camFit.fov || 50) * Math.PI) / 360);
+      const demiAngle = Math.atan((tanDemiFov * Math.min(hote.clientWidth || H, H)) / H);
+      const reculFit = Math.max(120, rayon / Math.sin(demiAngle));
+      g.cameraPosition({ x: cx, y: cy, z: cz + reculFit }, { x: cx, y: cy, z: cz }, 0);
+    } else {
+      g.zoomToFit(0, 60);
+    }
     // DR site: the distance at which the whole graph fits is the zoom 1 of the names (cf. écrireLesNoms)
     const camEnsemble = g.camera();
     const cibleEnsemble = g.controls() && g.controls().target;
@@ -1886,6 +2273,22 @@ function monter3d() {
   return {
     g,
     cadrer: () => cadrer(500),
+    /* DR site: the + and − buttons bring the camera nearer to what it
+       looks at, or further, within reason. */
+    zoomer: (f) => {
+      const cam = g.camera();
+      const ctrl2 = g.controls && g.controls();
+      if (!cam || !ctrl2 || !ctrl2.target) return;
+      const t = ctrl2.target, p = cam.position;
+      const recul = Math.hypot(p.x - t.x, p.y - t.y, p.z - t.z) || 1;
+      const voulu = Math.max(30, Math.min(recul / f, 3 * (reculEnsemble || recul)));
+      const s = voulu / recul;
+      g.cameraPosition(
+        { x: t.x + (p.x - t.x) * s, y: t.y + (p.y - t.y) * s, z: t.z + (p.z - t.z) * s },
+        { x: t.x, y: t.y, z: t.z },
+        250
+      );
+    },
     /* DR site: frame some classes in the part of the canvas that the
        panels leave free, seen from the same direction as now. */
     frameNodes: (filtre, ms, margins) => {
@@ -1944,6 +2347,12 @@ function monter3d() {
       );
     },
     ouverture: () => { setTimeout(() => cadrer(0), 60); setTimeout(() => cadrer(0), 400); },
+    // DR site: the names and the rings follow the graph again when it wakes up
+    réveil: () => {
+      if (!replacerEnAttente) return;
+      replacerEnAttente = false;
+      requestAnimationFrame(replacer);
+    },
     detruire: () => {
       vivant = false;
       couche.innerHTML = "";
@@ -1964,16 +2373,61 @@ function monter3d() {
    indépendantes. */
 let vue = null;
 let modeCourant = null;
+/* DR site: each view has its own library (force-graph for 2D,
+   3d-force-graph for 3D, six times heavier), loaded the first time the
+   view is opened: a visitor who keeps to one view does not download the
+   other. viewer.html starts downloading the library of the first view
+   with the page (cf. DR_VIEW). */
+let modeVoulu = null;
+const BIBLIOTHEQUES = {
+  "2d": { src: "vendor/force-graph.min.js", nom: "2D", prête: () => typeof ForceGraph === "function" },
+  "3d": { src: "vendor/3d-force-graph.min.js", nom: "3D", prête: () => typeof ForceGraph3D === "function" },
+};
+const chargements = {};
+function chargerLaBibliotheque(m) {
+  const b = BIBLIOTHEQUES[m];
+  if (b.prête()) return Promise.resolve();
+  if (!chargements[m]) {
+    chargements[m] = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = b.src;
+      script.onload = () => (b.prête() ? resolve() : reject(new Error(b.src)));
+      script.onerror = () => { script.remove(); reject(new Error(b.src)); };
+      document.head.appendChild(script);
+    });
+    // A failed download is tried again at the next switch
+    chargements[m].catch(() => { delete chargements[m]; });
+  }
+  return chargements[m];
+}
+// Before the first view the notice covers the frame; over a view it is a small label
+function annoncer(texte, erreur) {
+  etat.textContent = texte;
+  etat.classList.toggle("erreur", !!erreur);
+  etat.classList.toggle("leger", !!vue);
+  etat.hidden = false;
+}
 function basculer(m) {
-  if (modeCourant === m) return;
+  modeVoulu = m;
+  if (modeCourant === m) { if (vue) etat.hidden = true; return; }
+  if (vue && !BIBLIOTHEQUES[m].prête()) annoncer("Loading the " + BIBLIOTHEQUES[m].nom + " view…");
+  chargerLaBibliotheque(m).then(
+    () => { if (modeVoulu === m) ouvrirLaVue(m); },
+    () => { if (modeVoulu === m) annoncer("The " + BIBLIOTHEQUES[m].nom + " view could not be loaded. Please reload the page.", true); }
+  );
+}
+function ouvrirLaVue(m) {
+  etat.hidden = true;
   if (vue) vue.detruire();
   hote.innerHTML = "";
   modeCourant = m;
   vue = m === "3d" ? monter3d() : monter2d();
+  endormi = false;
   if (vue.ouverture) vue.ouverture();
   else setTimeout(() => vue.g.zoomToFit(0, 46), 0);
-  // DR site: a chosen lobe or module stays framed in the other view.
-  if (selectedGroup) {
+  // DR site: a chosen class, lobe or module stays framed in the other view.
+  if (choisi) setTimeout(() => frameChoisi(600), 450);
+  else if (selectedGroup) {
     const groupe = selectedGroup;
     setTimeout(() => frameGroup(600), 450);
     /* The flat layout keeps moving for a while after the switch: the group
@@ -1998,11 +2452,17 @@ function basculer(m) {
   for (const b of document.querySelectorAll("#vues button")) {
     b.classList.toggle("actif", b.dataset.v === m);
   }
-  document.getElementById("aide").textContent =
-    dire(m === "3d" ? "help3d" : "help2d");
+  const aideDuMode = dire(m === "3d" ? "help3d" : "help2d");
+  document.getElementById("aide").textContent = aideDuMode;
+  // DR site: the same, over the graph, until the first gesture (cf. oublierLAstuce)
+  const astuce = document.getElementById("astuce");
+  if (astuce) astuce.textContent = window.matchMedia("(pointer: coarse)").matches ? dire("helpTouch") : aideDuMode;
   /* La physique repart à froid : l'arrangement reçu est conservé, et rien
      ne bouge tant que personne n'a touché à rien. */
   energieJusqua = 0;
+  réveiller();
+  appliquerLeSommeil();
+  écrireLAdresse();
 }
 
 for (const b of document.querySelectorAll("#vues button")) {
@@ -2013,19 +2473,175 @@ document.getElementById("recadrer").addEventListener("click", () => {
   if (selectedGroup) frameGroup(500);
   else if (vue) vue.cadrer();
 });
+const ZOOM_PAS = 1.6;
+document.getElementById("zoom-plus").addEventListener("click", () => { if (vue && vue.zoomer) vue.zoomer(ZOOM_PAS); });
+document.getElementById("zoom-moins").addEventListener("click", () => { if (vue && vue.zoomer) vue.zoomer(1 / ZOOM_PAS); });
 const ro = new ResizeObserver(() => {
   if (!vue) return;
   vue.g.width(hote.clientWidth);
   vue.g.height(hote.clientHeight);
+  // DR site: a resized canvas is blank until it is drawn again
+  réveiller();
 });
 ro.observe(hote);
 
 /* Une page qu'on a laissée dans un onglet ne doit pas faire tourner une
-   simulation pour personne. */
+   simulation pour personne.
+
+   ==================================================================
+   DR site: SLEEP.
+
+   The export lets the graph rest only in a hidden tab: otherwise the
+   simulation keeps the classes breathing and the library draws every
+   frame, which keeps a processor busy for a page nobody is looking at.
+   The graph now also sleeps (its animation is paused) when its frame is
+   out of sight, and after some seconds without a gesture; the next
+   gesture, a resize or a choice wakes it up. ======================== */
+const SOMMEIL_MS = 15000;
+const sommeil = { onglet: document.hidden, horsChamp: false, inactif: false };
+let endormi = false;
+let dernierGeste = performance.now();
+
+// DR site: the hint over the graph fades away at the reader's first gesture
+function oublierLAstuce(ev) {
+  if (!ev.isTrusted) return;
+  for (const type of ["pointerdown", "wheel", "keydown"]) document.removeEventListener(type, oublierLAstuce, true);
+  const astuce = document.getElementById("astuce");
+  if (!astuce) return;
+  astuce.classList.add("partie");
+  setTimeout(() => astuce.remove(), 600);
+}
+for (const type of ["pointerdown", "wheel", "keydown"]) {
+  document.addEventListener(type, oublierLAstuce, { capture: true, passive: true });
+}
+function appliquerLeSommeil() {
+  const dormir = sommeil.onglet || sommeil.horsChamp || sommeil.inactif;
+  if (!vue || dormir === endormi) return;
+  endormi = dormir;
+  if (dormir) {
+    vue.g.pauseAnimation();
+  } else {
+    vue.g.resumeAnimation();
+    if (vue.réveil) vue.réveil();
+  }
+}
+function réveiller() {
+  dernierGeste = performance.now();
+  if (!sommeil.inactif) return;
+  sommeil.inactif = false;
+  appliquerLeSommeil();
+}
+setInterval(() => {
+  const maintenant = performance.now();
+  if (sommeil.inactif || maintenant - dernierGeste < SOMMEIL_MS || maintenant < energieJusqua) return;
+  sommeil.inactif = true;
+  appliquerLeSommeil();
+}, 1000);
+for (const type of ["pointerdown", "keydown", "wheel"]) {
+  document.addEventListener(type, réveiller, { capture: true, passive: true });
+}
+hote.addEventListener("pointermove", réveiller, { passive: true });
 document.addEventListener("visibilitychange", () => {
-  if (!vue || !vue.g.pauseAnimation) return;
-  if (document.hidden) vue.g.pauseAnimation();
-  else vue.g.resumeAnimation();
+  sommeil.onglet = document.hidden;
+  appliquerLeSommeil();
+});
+new IntersectionObserver((entrées) => {
+  sommeil.horsChamp = !entrées[entrées.length - 1].isIntersecting;
+  appliquerLeSommeil();
+}).observe(cadreGlobal);
+
+/* ==================================================================
+   DR site: THE ADDRESS OF WHAT IS SHOWN.
+
+   The address names the class, lobe or module that is open, and the view
+   when it is not the usual one: explore.html#lobe=Cloud, #module=AT,
+   #class=dr:Product, …&view=2d. A view of the graph can thus be shared,
+   and other pages can link to it (lobes.html does). In the frame of
+   explore.html, the page sends its address to the website's page, which
+   shows it in its own; and the website's page sends a new address
+   typed by the reader to this one. =================================== */
+// The usual view: 3D, or 2D on touch screens, where it is lighter and easier to handle (as in viewer.html)
+const modeParDéfaut = window.matchMedia("(pointer: coarse)").matches ? "2d" : "3d";
+const enCadre = window.parent !== window;
+let adresseÉcrite = null;
+
+function lireLAdresse(adresse) {
+  const valeurs = {};
+  for (const morceau of String(adresse || "").replace(/^#/, "").split("&")) {
+    const i = morceau.indexOf("=");
+    if (i < 1) continue;
+    try {
+      valeurs[morceau.slice(0, i)] = decodeURIComponent(morceau.slice(i + 1));
+    } catch (erreur) {
+      // A broken piece of address is left aside
+    }
+  }
+  return valeurs;
+}
+// A lobe or module by its name, spaces written as they are or as "_"
+function trouverGroupe(type, nom) {
+  if (!nom) return null;
+  const cherché = nom.replace(/_/g, " ").toLowerCase();
+  return groupsByType[type].get(nom) ||
+    [...groupsByType[type].values()].find((g) => g.name.toLowerCase() === cherché) || null;
+}
+function appliquerLAdresse(adresse, auDépart) {
+  const a = lireLAdresse(adresse);
+  const classe = a.class ? parId.get(a.class) || S.noeuds.find((n) => n.curie === a.class) : null;
+  const groupe = trouverGroupe("lobe", a.lobe) || trouverGroupe("module", a.module);
+  // At the start the view of the address is already the one opening (cf. DR_VIEW)
+  if (!auDépart && (a.view === "2d" || a.view === "3d")) basculer(a.view);
+  if (classe) {
+    if (choisi !== classe.id) { montrerFiche(classe.id); frameChoisi(700); }
+  } else if (groupe) {
+    if (selectedGroup !== groupe || choisi) selectGroup(groupe);
+  } else if (!auDépart && (choisi || selectedGroup)) {
+    selectGroup(null);
+  }
+}
+const encoder = (texte) => encodeURIComponent(texte).replace(/%3A/gi, ":");
+// What is open, as the address writes it (without the view), e.g. "lobe=Cloud"
+function adresseDuChoix() {
+  if (choisi) {
+    const n = parId.get(choisi);
+    return "class=" + encoder(n.curie || n.id);
+  }
+  if (selectedGroup) return selectedGroup.type + "=" + encoder(selectedGroup.name.replace(/ /g, "_"));
+  return "";
+}
+// The name of what an address opens (for the button that goes back to it)
+function nomDeLAdresse(adresse) {
+  const a = lireLAdresse(adresse);
+  if (a.class) {
+    const classe = parId.get(a.class) || S.noeuds.find((n) => n.curie === a.class);
+    return classe ? classe.label : null;
+  }
+  const groupe = trouverGroupe("lobe", a.lobe) || trouverGroupe("module", a.module);
+  return groupe ? groupe.name : null;
+}
+function écrireLAdresse() {
+  const morceaux = [];
+  const choix = adresseDuChoix();
+  if (choix) morceaux.push(choix);
+  if (modeCourant && modeCourant !== modeParDéfaut) morceaux.push("view=" + modeCourant);
+  const adresse = morceaux.length ? "#" + morceaux.join("&") : "";
+  if (adresse === adresseÉcrite) return;
+  adresseÉcrite = adresse;
+  // The frame keeps its own address too, for a reload of the frame alone
+  history.replaceState(null, "", adresse || location.pathname + location.search);
+  if (enCadre) window.parent.postMessage({ drExplore: adresse }, "*");
+}
+window.addEventListener("message", (ev) => {
+  if (ev.source !== window.parent || !ev.data || typeof ev.data.drExploreGo !== "string") return;
+  réveiller();
+  appliquerLAdresse(ev.data.drExploreGo, false);
+});
+// Opened alone, the page follows an address changed by the reader
+window.addEventListener("hashchange", () => {
+  if (enCadre) return;
+  réveiller();
+  appliquerLAdresse(location.hash, false);
 });
 
-basculer(S.mode === "3d" ? "3d" : "2d");
+appliquerLAdresse(location.hash, true);
+basculer(window.DR_VIEW === "2d" || window.DR_VIEW === "3d" ? window.DR_VIEW : modeParDéfaut);

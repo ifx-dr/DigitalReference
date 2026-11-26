@@ -45,8 +45,22 @@
       <h1 class="Exploretit SlideInRight" style="--delay: 0.5s">Explore</h1>
     </div>
     <div class="explore-frame SlideInBottom" style="--delay: 0.5s">
-      <iframe src="explore/viewer.html" title="Interactive graph of the Digital Reference" allowfullscreen></iframe>
+      <iframe id="graphFrame" title="Interactive graph of the Digital Reference" allowfullscreen></iframe>
     </div>
+    <script>
+      // The graph opens on what the address names (e.g. explore.html#lobe=Cloud) and keeps it up to date (cf. explore/explore.js)
+      (function () {
+        var frame = document.getElementById("graphFrame");
+        frame.src = "explore/viewer.html" + location.hash;
+        window.addEventListener("message", function (event) {
+          if (event.source !== frame.contentWindow || !event.data || typeof event.data.drExplore !== "string") return;
+          history.replaceState(null, "", event.data.drExplore || location.pathname + location.search);
+        });
+        window.addEventListener("hashchange", function () {
+          frame.contentWindow.postMessage({ drExploreGo: location.hash }, "*");
+        });
+      })();
+    </script>
   </main>
   <footer>
     <div class="divfoot">

@@ -1,8 +1,8 @@
 /* Graph of the Explore page (explore/viewer.html, shown in a frame of explore.html).
    The styles of the page exported by the Digital Reference Observatory,
    then, at the end, what the website adds ("DR site"). */
-:root { --fond: rgb(255, 255, 255); --encre: #52514e; --encre-lien: #5b7ca6; --halo: rgba(249,249,247,0.95); --trait: #5b7ca655; --trait-leger: #5b7ca644; --survol: #5b7ca622; --ombre: rgba(0,0,0,0.14); color-scheme: light; }
-:root[data-theme="2"] { --fond: #0d0d0d; --encre: #c3c2b7; --encre-lien: #8fa8c8; --halo: rgba(13,13,13,0.92); --trait: #8fa8c855; --trait-leger: #8fa8c844; --survol: #8fa8c822; --ombre: rgba(0,0,0,0.55); color-scheme: dark; }
+:root { --fond: rgb(255, 255, 255); --encre: #52514e; --encre-lien: #5b7ca6; --halo: rgba(249,249,247,0.95); --trait: #5b7ca655; --trait-leger: #5b7ca644; --survol: #5b7ca622; --ombre: rgba(0,0,0,0.14); --puce: rgba(255,255,255,0.88); --ombre-puce: rgba(0,0,0,0.16); color-scheme: light; }
+:root[data-theme="2"] { --fond: #0d0d0d; --encre: #c3c2b7; --encre-lien: #8fa8c8; --halo: rgba(13,13,13,0.92); --trait: #8fa8c855; --trait-leger: #8fa8c844; --survol: #8fa8c822; --ombre: rgba(0,0,0,0.55); --puce: rgba(24,24,24,0.86); --ombre-puce: rgba(0,0,0,0.6); color-scheme: dark; }
 html, body { margin: 0; height: 100%; background: var(--fond); }
 body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--encre); }
 #cadre { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--fond); }
@@ -10,10 +10,19 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
 #noms { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 #noms .nom {
   position: absolute; left: 0; top: 0; white-space: nowrap;
-  font-size: 15px; color: var(--encre);
+  /* DR site: a chip, as the 2D view paints it (cf. WHICH NAMES TO WRITE in explore.js) */
+  display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box;
+  height: 20px; padding: 0 8px 0 7px; border-radius: 999px;
+  font-size: 12.5px; line-height: 1; color: var(--encre);
+  background: var(--puce); box-shadow: 0 1px 3px var(--ombre-puce);
+}
+#noms .nom .pastille { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
+#noms .nom.choisi { font-size: 13.5px; font-weight: 700; box-shadow: 0 0 0 1.5px var(--encre), 0 2px 6px var(--ombre-puce); }
+#noms .nom.relation {
+  display: block; height: auto; padding: 0; border-radius: 0; background: none; box-shadow: none;
+  font-size: 12px; color: var(--encre-lien);
   text-shadow: 0 0 3px var(--halo), 0 0 3px var(--halo), 0 0 3px var(--halo);
 }
-#noms .nom.relation { font-size: 12px; color: var(--encre-lien); }
 /* L'anneau de la classe ouverte, et ceux — orange et pointillés — de
    ce qui est retenu : les deux ne doivent pas se confondre. */
 #noms .anneau {
@@ -36,12 +45,12 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 @media (max-width: 860px) { #aide { display: none; } }
-#recadrer, #plein, #theme, #liberer {
+#plein, #theme, #liberer {
   pointer-events: auto; cursor: pointer; font: inherit; font-size: 12px;
   border: 1px solid var(--trait); border-radius: 999px;
   padding: 3px 11px; background: transparent; color: inherit; white-space: nowrap;
 }
-#recadrer:hover, #plein:hover, #theme:hover, #liberer:hover { border-color: var(--encre-lien); }
+#plein:hover, #theme:hover, #liberer:hover { border-color: var(--encre-lien); }
 /* Le thème est une ICÔNE seule : le bouton est carré, et son dessin
    change avec le thème — une lune quand il fera sombre, un soleil
    quand il fera clair. */
@@ -89,6 +98,8 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
 #resultats .r-curie {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10.5px; opacity: 0.55; margin-left: auto; white-space: nowrap;
+  /* DR site: a long curie is cut short rather than widening the list */
+  min-width: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis;
 }
 #resultats .rien { padding: 5px 7px; opacity: 0.6; font-size: 12px; }
 
@@ -184,6 +195,13 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
   text-align: center; font-size: 14px; color: var(--encre-lien); background: var(--fond);
 }
 #etat.erreur { color: #b25a5a; }
+#etat[hidden] { display: none; }
+/* Over a view already shown (another view loading), the notice is a small label */
+#etat.leger {
+  inset: auto; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 7px 16px; border: 1px solid var(--trait); border-radius: 999px;
+  box-shadow: 0 8px 26px var(--ombre); font-size: 12.5px; pointer-events: none;
+}
 
 /* The search results go over the list of lobes */
 #recherche { z-index: 4; }
@@ -233,16 +251,32 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
 #fiche button.badge { cursor: pointer; font: inherit; font-size: 11px; color: inherit; background: transparent; }
 #fiche button.badge:hover { border-color: var(--encre-lien); background: var(--survol); }
 #fiche .voisine .pastille { display: inline-block; width: 7px; height: 7px; margin-right: 7px; vertical-align: 1px; }
+#fiche .voisine .homonyme {
+  margin-left: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10.5px; opacity: 0.55;
+}
 #fiche .fiche-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 #fiche .en-savoir { font-size: 12px; color: var(--encre-lien); }
+/* The parents of a class, above its name */
+#fiche .chemin { margin: 0 22px 3px 0; font-size: 11.5px; line-height: 1.5; opacity: 0.85; }
+#fiche .lien-classe {
+  cursor: pointer; font: inherit; color: var(--encre-lien);
+  background: transparent; border: 0; padding: 0;
+}
+#fiche .lien-classe:hover { text-decoration: underline; }
+/* The number in a linked lobe badge */
+#fiche .badge .nb { opacity: 0.6; font-variant-numeric: tabular-nums; }
+/* A lobe or module in the search results, and the result reached with the arrows */
+#resultats .r-groupe .pastille { flex: 0 0 auto; align-self: center; width: 8px; height: 8px; border-radius: 50%; }
+#resultats button:focus-visible { background: var(--survol); outline: none; }
 
 /* The name of a lobe, over its classes from afar: a click on it chooses
    the lobe (the gestures go through it to the graph, cf. explore.js) */
 #noms .nom.nom-lobe {
   display: inline-flex; align-items: center; gap: 6px;
-  font-size: 16px; font-weight: 700;
+  height: 23px; padding: 0 8px;
+  font-size: 14px; font-weight: 700;
 }
-#noms .nom-lobe .pastille { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; }
+#noms .nom-lobe .pastille { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; }
 #noms .nom-lobe.survol { text-decoration: underline; }
 
 /* Lists that reach their end do not go on to scroll the website's page */
@@ -260,4 +294,52 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
   #recherche { right: 12px; width: auto; }
   #groupes { max-height: calc(100% - 110px); }
   #fiche { top: auto; bottom: 42px; left: 12px; right: 12px; width: auto; max-height: 50%; }
+  /* The card covers the corner of the zoom buttons; fingers pinch instead */
+  #fiche:not([hidden]) ~ #zoom { display: none; }
 }
+
+/* Zoom buttons, as on a map, at the bottom right; they step aside for the card */
+#zoom {
+  position: absolute; right: 12px; bottom: 44px; z-index: 1;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--fond); border: 1px solid var(--trait); border-radius: 10px;
+  box-shadow: 0 2px 10px var(--ombre);
+}
+#zoom button {
+  display: flex; align-items: center; justify-content: center;
+  width: 34px; height: 32px; padding: 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--encre); cursor: pointer;
+  font: inherit; font-size: 19px; line-height: 1;
+}
+#zoom button + button { border-top: 1px solid var(--trait-leger); }
+#zoom button:hover { background: var(--survol); }
+#zoom button:focus-visible { outline: 2px solid var(--encre-lien); outline-offset: -2px; }
+#zoom svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#fiche:not([hidden]) ~ #zoom { right: 334px; }
+
+/* How to move around, over the graph until the first gesture */
+#astuce {
+  position: absolute; left: 50%; bottom: 46px; z-index: 1; transform: translateX(-50%);
+  max-width: calc(100% - 120px); box-sizing: border-box; padding: 7px 16px;
+  background: var(--fond); color: var(--encre); border: 1px solid var(--trait); border-radius: 999px;
+  box-shadow: 0 4px 16px var(--ombre); font-size: 13px; text-align: center; pointer-events: none;
+  transition: opacity 0.5s;
+}
+#astuce:empty { display: none; }
+#astuce.partie { opacity: 0; }
+
+/* Back to the class, lobe or module opened before */
+#fiche .retour {
+  display: block; max-width: calc(100% - 26px); margin: -2px 0 6px; padding: 2px 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: inherit; font-size: 12px; color: var(--encre-lien); text-align: left;
+  background: transparent; border: 0; cursor: pointer;
+}
+#fiche .retour:hover { text-decoration: underline; }
+/* A long definition, folded */
+#fiche .def.replie { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
+#fiche .plus {
+  margin: 2px 0 0; padding: 0; font: inherit; font-size: 12px; color: var(--encre-lien);
+  background: transparent; border: 0; cursor: pointer;
+}
+#fiche .plus:hover { text-decoration: underline; }

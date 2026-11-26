@@ -155,7 +155,8 @@ header {
     position: fixed;
     top: 0px;
     left: 0px;
-    height: 10em;
+    /* Compact: it used to be 10em high with 28px links, a third of a laptop screen (cf. main below) */
+    height: 4.5em;
     width: 100%;
     display: flex;
     align-items: center;
@@ -165,13 +166,14 @@ header {
 
 .bgheader {
     position: fixed;
-    top: -5em;
+    top: -3em;
     left: -20px;
     width: 110%;
-    height: 21.2em;
+    /* White behind the header, fading out just below it */
+    height: 8.5em;
     background-color: white;
     z-index: 10;
-    filter: blur(45px);
+    filter: blur(16px);
     /* Only a backdrop for the header: what lies under it can still be clicked */
     pointer-events: none;
 }
@@ -265,7 +267,7 @@ nav {
     margin-right: auto;
     align-items: center;
     justify-content: space-around;
-    font-size: 1.75em;
+    font-size: 1.25em;
 }
 
 .divlobes a.Lobes {
@@ -318,7 +320,7 @@ nav {
 }
 
 .head {
-    margin-top: 50px;
+    margin-top: 0;
 }
 
 span {
@@ -529,13 +531,19 @@ footer {
     top: 0px;
 }
 
+/* Nearer to the header than the titles of the other pages (main comes up by 10em on wide screens, cf. the
+   media query at min-width 1025px), so that the whole graph, with its buttons at the bottom, fits in the window */
+.tit:has(.Exploretit) {
+    top: 13.5em;
+}
+
 .explore-frame {
     align-self: center;
     width: min(100vw - 4rem, 1500px);
-    /* Fits under the fixed header and its blurred background (~260px), as the WebVOWL frame did */
-    height: clamp(480px, 100vh - 290px, 1000px);
-    /* Below the title, which .tit moves down by 16em */
-    margin-top: 20em;
+    /* Fits in the window, under the fixed header and the title (~210px) */
+    height: clamp(420px, 100vh - 210px, 1000px);
+    /* Below the title */
+    margin-top: 11.5em;
     border: 1px solid rgba(30, 100, 160, 0.25);
     border-radius: 25px;
     overflow: hidden;
@@ -1109,14 +1117,15 @@ dd ul {
     width: 100%;
 }
 
+/* Anchors placed above what they mark, so that a jump to it does not hide it under the fixed header (4.5em) */
 .aL {
     position: relative;
-    top: -18em;
+    top: -7em;
 }
 
 .aLo {
     position: relative;
-    top: -18em;
+    top: -7em;
 }
 
 .stdes {
@@ -1229,6 +1238,9 @@ span.inline-list{
 @media (min-width: 1025px) {
     .head { min-width: fit-content; }
     .head > * { margin-inline: 0.5em; }
+    /* The pages place their content below the header with large offsets (16em, 343px…), made for the
+       old header of 10em and its white fade: with the compact header, all of it comes up by 10em */
+    main { margin-top: -10em; }
 }
 
 @media (max-width: 1024px) {
@@ -1241,7 +1253,7 @@ span.inline-list{
     main { padding: 0 2rem; width: 100%; }
 
     h1, .bande, .line, .smallintro, .smallgraphe, .midintro, .Introsection, .bigintro, .map, .mappng,
-    .tit, .BTH, .ns, .infos, .container_1, #data, .divh2his, .aBTT { top: 0; left: 0; }
+    .tit, .tit:has(.Exploretit), .BTH, .ns, .infos, .container_1, #data, .divh2his, .aBTT { top: 0; left: 0; }
     .aL, .aLo { top: -1rem; }
     .tit, .tit:has(.Lobestit) { margin: 1.5rem 0; gap: 1rem; }
     footer { bottom: 0; margin-top: 3rem; }

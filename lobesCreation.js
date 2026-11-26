@@ -43,11 +43,15 @@ function renderOntology(data) {
 
         const lobeDl = document.createElement('dl');
         lobeDl.setAttribute('id', lobe.name.replace(/\s/g, ''));
+        // The lobe in the graph of the Explore page: its lobes are named without " Lobe"
+        const graphLink = 'explore.html#lobe=' + encodeURIComponent(lobe.name.replace(/ Lobe$/, '').replace(/ /g, '_'));
         lobeDl.innerHTML = `
         <h3>${lobe.name} :</h3>
         <dl>
             <dt>IRI</dt>
             <dd><code>${lobe.iri}</code></dd>
+            <dt>Graph</dt>
+            <dd><a href="${graphLink}">Show in the graph</a></dd>
             ${lobe.lobe_number ? `
             <dt>Lobe number</dt>
             <dd>${lobe.lobe_number}</dd>` : ''}
@@ -201,6 +205,7 @@ function renderSubclass(subclass, parentLobe, depth = 1) {
         </tbody>
         </table>
         <p align="right">
+            <a href="explore.html#class=${encodeURIComponent(subclass.iri)}">show in the graph</a> ·
             <a href="#${parentLobe.replace(/\s/g, '_')}">back to ${parentLobe}</a>
         </p>
         </div>

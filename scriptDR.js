@@ -1,5 +1,6 @@
 // Home page: a slowly turning preview of the Digital Reference graph, which leads to the Explore page.
-// It draws the classes of explore/scene.js (the graph of the Explore page), loaded once the preview is about to be seen.
+// It draws explore/preview.js (the places and colours of the classes of the Explore page, 1/20 of its graph),
+// loaded once the preview is about to be seen.
 document.addEventListener("DOMContentLoaded", function () {
     const preview = document.getElementById('explorePreview');
     const canvas = preview.querySelector('canvas');
@@ -33,66 +34,64 @@ document.addEventListener("DOMContentLoaded", function () {
     function load() {
         loading = true;
         const script = document.createElement('script');
-        script.src = 'explore/scene.js';
+        script.src = 'explore/preview.js';
         script.onload = () => {
             loading = false;
-            if (!window.DR_SCENE) return;
-            graph = prepare(window.DR_SCENE);
-            // Only the drawing is needed here, not the whole graph
-            delete window.DR_SCENE;
+            if (!window.DR_PREVIEW) return;
+            graph = prepare(window.DR_PREVIEW);
+            delete window.DR_PREVIEW;
             resize();
             start();
         };
         script.onerror = () => {
             loading = false;
             script.remove();
-            console.error('Graph preview: explore/scene.js could not be loaded');
+            console.error('Graph preview: explore/preview.js could not be loaded');
         };
         document.head.appendChild(script);
     }
 
     // Positions in a sphere of radius 1, nodes and links grouped by colour so that each colour is drawn at once,
-    // and where to write the name of each lobe
-    function prepare(scene) {
-        const nodes = scene.noeuds;
-        const index = new Map(nodes.map((node, i) => [node.id, i]));
+    // and where to write the name of each lobe.
+    // preview.nodes: [x, y, z, radius, colour number, number of the first lobe or -1]; preview.links: pairs of node numbers
+    function prepare(preview) {
+        const nodes = preview.nodes;
         let cx = 0, cy = 0, cz = 0;
-        for (const node of nodes) { cx += node.x; cy += node.y; cz += node.z || 0; }
+        for (const node of nodes) { cx += node[0]; cy += node[1]; cz += node[2]; }
         cx /= nodes.length; cy /= nodes.length; cz /= nodes.length;
         // The few classes far from the others do not make the rest smaller
-        const distances = nodes.map((node) => Math.hypot(node.x - cx, node.y - cy, (node.z || 0) - cz)).sort((a, b) => a - b);
+        const distances = nodes.map((node) => Math.hypot(node[0] - cx, node[1] - cy, node[2] - cz)).sort((a, b) => a - b);
         const radius = distances[Math.floor(distances.length * 0.98)] || 1;
 
         const points = new Float32Array(nodes.length * 3);
         const nodesByColour = new Map();
         const membersByLobe = new Map();
         nodes.forEach((node, i) => {
-            points[3 * i] = (node.x - cx) / radius;
-            points[3 * i + 1] = (node.y - cy) / radius;
-            points[3 * i + 2] = ((node.z || 0) - cz) / radius;
-            if (!nodesByColour.has(node.couleur)) nodesByColour.set(node.couleur, []);
-            nodesByColour.get(node.couleur).push(i);
+            points[3 * i] = (node[0] - cx) / radius;
+            points[3 * i + 1] = (node[1] - cy) / radius;
+            points[3 * i + 2] = (node[2] - cz) / radius;
+            const colour = preview.colours[node[4]];
+            if (!nodesByColour.has(colour)) nodesByColour.set(colour, []);
+            nodesByColour.get(colour).push(i);
             // A class has the colour of its first lobe
-            const lobe = node.lobes && node.lobes[0];
-            if (!lobe) return;
+            if (node[5] < 0) return;
+            const lobe = preview.lobes[node[5]];
             if (!membersByLobe.has(lobe)) membersByLobe.set(lobe, []);
             membersByLobe.get(lobe).push(i);
         });
         const lobes = Array.from(membersByLobe, ([name, members]) => labelPosition(name, members, points));
 
         const linksByColour = new Map();
-        for (const link of scene.liens) {
-            const a = index.get(link.source);
-            const b = index.get(link.target);
-            if (a === undefined || b === undefined || a === b) continue;
-            const colour = nodes[a].couleur;
+        for (let k = 0; k < preview.links.length; k += 2) {
+            const a = preview.links[k], b = preview.links[k + 1];
+            const colour = preview.colours[nodes[a][4]];
             if (!linksByColour.has(colour)) linksByColour.set(colour, []);
             linksByColour.get(colour).push(a, b);
         }
 
         return {
             points,
-            sizes: nodes.map((node) => node.r / radius),
+            sizes: nodes.map((node) => node[3] / radius),
             nodesByColour,
             linksByColour,
             lobes,
