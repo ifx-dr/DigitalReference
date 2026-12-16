@@ -524,6 +524,115 @@ footer {
     text-decoration: underline;
 }
 
+/* WebVOWL, embedded again below the preview (drawn by scriptDR.js) */
+#fullScreenBtn {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: 3rem auto 1.5rem;
+    cursor: pointer;
+}
+
+.webvowl {
+    display: block;
+    position: relative;
+    /* Wide screens: half as tall as wide (415px = main's 2 x 200px side padding + scrollbar),
+       but still fitting below the compact header (~100px) */
+    height: clamp(600px, (100vw - 415px) / 2, 100vh - 120px);
+    border: 1px solid #202020;
+    border-radius: 25px;
+    touch-action: none;
+}
+
+/* WebVOWL (cross-origin iframe) never cancels touch panning, so dragging inside the graph
+   scrolled the page. overscroll-behavior only stops that scroll chain on a container that
+   can scroll, hence the extra 1px of scrollable space created by ::after. */
+@media (pointer: coarse) {
+    .webvowl-frame {
+        position: relative;
+        padding-top: 1px;
+        overflow-x: hidden;
+        overflow-y: auto;
+        overscroll-behavior: none;
+        scrollbar-width: none;
+    }
+
+    .webvowl-frame::-webkit-scrollbar {
+        display: none;
+    }
+
+    .webvowl-frame::after {
+        content: "";
+        position: absolute;
+        top: 100%;
+        width: 1px;
+        height: 1px;
+    }
+
+    /* The wrapper clips: the iframe, border included, must match its width so sideways
+       drags can't shift it and hide the left or right border */
+    .webvowl {
+        box-sizing: border-box;
+    }
+}
+
+/* Full screen enlarges the page's own iframe; :fullscreen is added on top where the browser allows it */
+.webvowl-frame.is-fullscreen {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    margin: 0;
+    background: #fff;
+}
+
+.webvowl-frame.is-fullscreen .webvowl {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+}
+
+/* Touch screens keep the 1px of scroll from above, but taken by the iframe instead of the
+   padding, so no background line shows at the top or bottom while dragging */
+@media (pointer: coarse) {
+    .webvowl-frame.is-fullscreen {
+        padding-top: 0;
+    }
+
+    .webvowl-frame.is-fullscreen .webvowl {
+        height: calc(100% + 1px);
+    }
+}
+
+html.webvowl-fullscreen-open {
+    overflow: hidden;
+}
+
+.close-button{
+    display: none;
+    position: absolute;
+    top: 10px;
+    right: 20px;
+    font-size: 24px;
+    font-weight: bold;
+    color: white;
+    background: red;
+    border: none;
+    border-radius: 15px;
+    padding: 10px;
+    cursor: pointer;
+    z-index: 10001;
+    width: 2em;
+}
+
+.webvowl-frame.is-fullscreen .close-button {
+    display: block;
+}
+
+.close-button:hover{
+    transform: scale(1.1);
+}
+
 /* Explore page: the graph (explore/viewer.html) in a frame, wider than the text column */
 .Exploretit {
     font-size: 3em;
@@ -1272,6 +1381,9 @@ span.inline-list{
     .map { margin-bottom: 0; }
     .mappng { margin-top: 1.5rem; }
     .explore-preview { margin-top: 2rem; height: clamp(300px, 60vw, 520px); }
+    #fullScreenBtn { margin: 2rem auto 0.75rem; }
+    /* At least 240px: in a short window (e.g. with DevTools open) WebVOWL would otherwise get a negative height */
+    .webvowl { height: clamp(240px, 70vh, 700px); height: clamp(240px, 70svh, 700px); }
     .explore-frame { width: 100%; height: clamp(420px, 75vh, 800px); height: clamp(420px, 75svh, 800px); margin-top: 0.5rem; }
     body:has(.explore-frame) footer { margin-top: 3rem; }
 
@@ -1368,6 +1480,7 @@ span.inline-list{
     .Intro, .Map { font-size: 2rem; }
     .pindex { font-size: 1.05rem; }
     .mappng { width: 100%; }
+    .webvowl { height: max(240px, 60vh); height: max(240px, 60svh); }
 
     .infos { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-flow: row; }
     .metaa { font-size: 160%; }

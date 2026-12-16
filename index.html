@@ -138,8 +138,13 @@
                         <a href="explore.html" class="btnIndexPage">Explore</a>
                     </div>
                 </div>
-                <a href="https://service.tib.eu/webvowl/#iri=https://raw.githubusercontent.com/tibonto/dr/master/DigitalReference.ttl"
-                    target="_blank" class="webvowl-link">Open in WebVOWL</a>
+                <button type="button" id="fullScreenBtn" class="btnIndexPage">Open WebVOWL on full screen</button>
+                <div class="webvowl-frame">
+                    <button type="button" id="closeBtn" class="close-button" aria-label="Close full screen visualization">X</button>
+                    <iframe id="mainIframe" height="700px"
+                        width="100%" class="webvowl" loading="lazy" title="WebVOWL view of the Digital Reference">
+                    </iframe>
+                </div>
             </div>
         </div>
     </main>
