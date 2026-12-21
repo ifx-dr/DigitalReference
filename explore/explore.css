@@ -312,6 +312,7 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
   font: inherit; font-size: 19px; line-height: 1;
 }
 #zoom button + button { border-top: 1px solid var(--trait-leger); }
+#zoom button[hidden] { display: none; }
 #zoom button:hover { background: var(--survol); }
 #zoom button:focus-visible { outline: 2px solid var(--encre-lien); outline-offset: -2px; }
 #zoom svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }

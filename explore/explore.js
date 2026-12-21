@@ -75,6 +75,8 @@ function direN(base, combien) {
 const parId = new Map(S.noeuds.map((n) => [n.id, n]));
 const hote = document.getElementById("toile");
 const couche = document.getElementById("noms");
+const mouvementRéduit = window.matchMedia("(prefers-reduced-motion: reduce)");
+const boutonExplosion = document.getElementById("explosion");
 
 const panneau = document.getElementById("fiche");
 const corps = document.getElementById("fiche-corps");
@@ -1848,6 +1850,82 @@ function monter3d() {
   poserLesForces(g, true);
   reposerLesÉpingles();
 
+  // Animate the actual nodes, not a recording or a second layout.
+  let explosion = null;
+  function finirExplosion() {
+    if (!explosion) return;
+    for (const p of explosion.positions.values()) {
+      const n = p.node;
+      n.x = p.x; n.y = p.y; n.z = p.z;
+      n.fx = p.fx; n.fy = p.fy; n.fz = p.fz;
+      n.vx = p.vx; n.vy = p.vy; n.vz = p.vz;
+    }
+    for (const [nom, force] of explosion.forces) g.d3Force(nom, force);
+    explosion = null;
+  }
+  function commencerExplosion(initiale = false) {
+    finirExplosion();
+    if (mouvementRéduit.matches || !S.noeuds.length) return;
+    const positions = new Map();
+    let x = 0, y = 0, z = 0;
+    let index = 0;
+    for (const n of S.noeuds) {
+      const p = { node: n, x: n.x, y: n.y, z: n.z || 0, r: n.r,
+        fx: n.fx, fy: n.fy, fz: n.fz, vx: n.vx, vy: n.vy, vz: n.vz,
+        phase: ((index++ * 73) % 101) / 101 };
+      positions.set(n.id, p);
+      x += p.x; y += p.y; z += p.z;
+    }
+    x /= positions.size; y /= positions.size; z /= positions.size;
+    // Coincident nodes make the charge force unnecessarily expensive.
+    const forces = ["charge", "link"].map((nom) => [nom, g.d3Force(nom)]);
+    for (const [nom] of forces) g.d3Force(nom, null);
+    explosion = { positions, forces, x, y, z, elapsed: 0, last: null, initiale };
+    for (const p of positions.values()) {
+      const n = p.node;
+      n.x = n.fx = x; n.y = n.fy = y; n.z = n.fz = z;
+      n.vx = n.vy = n.vz = 0;
+    }
+  }
+  function avancerExplosion(temps) {
+    if (!explosion) return;
+    if (explosion.last !== null) explosion.elapsed += temps - explosion.last;
+    explosion.last = temps;
+    const t = Math.min(1, explosion.elapsed / 8000);
+    for (const p of explosion.positions.values()) {
+      const n = p.node;
+      const delay = p.phase * 0.14;
+      const u = Math.max(0, Math.min(1, (t - delay) / (1 - delay)));
+      const v = Math.max(0, (u - 0.52) / 0.48);
+      const scale = u < 0.52
+        ? 1.5 * Math.sin((u / 0.52) * Math.PI / 2)
+        : 1 + 0.5 * Math.pow(1 - v, 2) * Math.cos(v * Math.PI * 2);
+      const angle = Math.sin(Math.PI * u) * (p.phase - 0.5);
+      const dx = p.x - explosion.x, dy = p.y - explosion.y;
+      const cos = Math.cos(angle), sin = Math.sin(angle);
+      n.x = n.fx = explosion.x + (dx * cos - dy * sin) * scale;
+      n.y = n.fy = explosion.y + (dx * sin + dy * cos) * scale;
+      n.z = n.fz = explosion.z + (p.z - explosion.z) * scale;
+    }
+    if (t === 1) {
+      const cadrerAprès = explosion.initiale && !choisi && !selectedGroup;
+      finirExplosion();
+      if (cadrerAprès) cadrer(900);
+    }
+  }
+  const positionFinale = (n) => (explosion && explosion.positions.get(n.id)) || n;
+  // A gesture takes precedence over the animation, including dragging or pinning.
+  function interrompreExplosion() {
+    const cadrerAprès = explosion && explosion.initiale && !choisi && !selectedGroup;
+    finirExplosion();
+    if (cadrerAprès) cadrer(0);
+  }
+  document.addEventListener("pointerdown", interrompreExplosion, true);
+  document.addEventListener("keydown", interrompreExplosion, true);
+  document.addEventListener("wheel", interrompreExplosion, true);
+  const adapterMouvement = () => { if (mouvementRéduit.matches) interrompreExplosion(); };
+  mouvementRéduit.addEventListener("change", adapterMouvement);
+
   /* ------------------------------------------------------------------
      LES BOUTONS DE LA SOURIS, COMME DANS L'APPLICATION.
 
@@ -2154,9 +2232,14 @@ function monter3d() {
   let vivant = true;
   // DR site: asleep (cf. SLEEP), nothing moves on the screen: the loop waits to be woken up
   let replacerEnAttente = false;
-  function replacer() {
+  function replacer(temps) {
     if (!vivant) return;
-    if (endormi) { replacerEnAttente = true; return; }
+    if (endormi) {
+      if (explosion) explosion.last = null;
+      replacerEnAttente = true;
+      return;
+    }
+    avancerExplosion(temps);
     if (habitsPosés !== habits) habiller();
     if (épinglés.size) tenirLesÉpingles();
     const cam = g.camera();
@@ -2231,13 +2314,14 @@ function monter3d() {
        middle, and the graph opened from a few steps away. The camera aims at
        the middle of the classes, far enough for all of them to fit. */
     const camFit = g.camera();
-    const noeudsFit = g.graphData().nodes.filter((n) => typeof n.x === "number");
+    const noeudsFit = g.graphData().nodes.filter((n) => typeof n.x === "number").map(positionFinale);
     if (camFit && noeudsFit.length) {
       let cx = 0, cy = 0, cz = 0;
       for (const n of noeudsFit) { cx += n.x; cy += n.y; cz += n.z || 0; }
       cx /= noeudsFit.length; cy /= noeudsFit.length; cz /= noeudsFit.length;
       let rayon = 0;
-      for (const n of noeudsFit) rayon = Math.max(rayon, Math.hypot(n.x - cx, n.y - cy, (n.z || 0) - cz) + (n.r || 0));
+      for (const n of noeudsFit) rayon = Math.max(rayon,
+        Math.hypot(n.x - cx, n.y - cy, (n.z || 0) - cz) * (explosion ? 1.5 : 1) + (n.r || 0));
       const H = Math.max(1, hote.clientHeight);
       const tanDemiFov = Math.tan(((camFit.fov || 50) * Math.PI) / 360);
       const demiAngle = Math.atan((tanDemiFov * Math.min(hote.clientWidth || H, H)) / H);
@@ -2295,7 +2379,7 @@ function monter3d() {
       const cam = g.camera();
       const ctrl2 = g.controls && g.controls();
       if (!cam || !ctrl2 || !ctrl2.target) return;
-      const noeuds = g.graphData().nodes.filter((n) => filtre(n) && typeof n.x === "number");
+      const noeuds = g.graphData().nodes.filter((n) => filtre(n) && typeof n.x === "number").map(positionFinale);
       if (!noeuds.length) return;
       let cx = 0, cy = 0, cz = 0;
       for (const n of noeuds) { cx += n.x; cy += n.y; cz += n.z || 0; }
@@ -2346,7 +2430,15 @@ function monter3d() {
         500
       );
     },
-    ouverture: () => { setTimeout(() => cadrer(0), 60); setTimeout(() => cadrer(0), 400); },
+    ouverture: () => {
+      setTimeout(() => {
+        if (!vivant) return;
+        commencerExplosion(true);
+        cadrer(0);
+      }, 60);
+      setTimeout(() => { if (vivant) cadrer(0); }, 400);
+    },
+    explosion: commencerExplosion,
     // DR site: the names and the rings follow the graph again when it wakes up
     réveil: () => {
       if (!replacerEnAttente) return;
@@ -2355,6 +2447,11 @@ function monter3d() {
     },
     detruire: () => {
       vivant = false;
+      finirExplosion();
+      document.removeEventListener("pointerdown", interrompreExplosion, true);
+      document.removeEventListener("keydown", interrompreExplosion, true);
+      document.removeEventListener("wheel", interrompreExplosion, true);
+      mouvementRéduit.removeEventListener("change", adapterMouvement);
       couche.innerHTML = "";
       hote.removeEventListener("pointerdown", noterBouton, true);
       hote.removeEventListener("pointermove", survolerLesLobes);
@@ -2452,6 +2549,7 @@ function ouvrirLaVue(m) {
   for (const b of document.querySelectorAll("#vues button")) {
     b.classList.toggle("actif", b.dataset.v === m);
   }
+  boutonExplosion.hidden = m !== "3d" || mouvementRéduit.matches;
   const aideDuMode = dire(m === "3d" ? "help3d" : "help2d");
   document.getElementById("aide").textContent = aideDuMode;
   // DR site: the same, over the graph, until the first gesture (cf. oublierLAstuce)
@@ -2476,6 +2574,10 @@ document.getElementById("recadrer").addEventListener("click", () => {
 const ZOOM_PAS = 1.6;
 document.getElementById("zoom-plus").addEventListener("click", () => { if (vue && vue.zoomer) vue.zoomer(ZOOM_PAS); });
 document.getElementById("zoom-moins").addEventListener("click", () => { if (vue && vue.zoomer) vue.zoomer(1 / ZOOM_PAS); });
+boutonExplosion.addEventListener("click", () => { if (vue && vue.explosion) vue.explosion(); });
+mouvementRéduit.addEventListener("change", () => {
+  boutonExplosion.hidden = modeCourant !== "3d" || mouvementRéduit.matches;
+});
 const ro = new ResizeObserver(() => {
   if (!vue) return;
   vue.g.width(hote.clientWidth);
