@@ -4,14 +4,11 @@
    The viewer comes from the self-contained page exported by the Digital
    Reference Observatory. Its French names and comments are kept so that it
    can be compared with later exports; what the website adds or changes is
-   marked "DR site". The graph comes from explore/scene.js, which
-   explore/update_scene.py refreshes from a new export. */
+   marked "DR site". live_load.js loads the current DR Turtle ontology;
+   layout.js supplies layout and palette hints only. */
 
-/* DR site: the graph is a file of its own, shared with the preview on the
-   home page, instead of a block inside the page. It is a script that sets
-   window.DR_SCENE, run just before this one, so that the page also works
-   when it is opened from the disk (browsers do not let such a page fetch a
-   file, but they run its scripts). */
+/* DR site: live_load.js starts this viewer only after the current ontology
+   has been fetched and transformed successfully. */
 const etat = document.getElementById("etat");
 const S = window.DR_SCENE;
 if (!S) {
@@ -161,6 +158,8 @@ function voiléL(l) {
   if (!choisi) return selectedGroup ? !(selectedGroup.members.has(a) && selectedGroup.members.has(b)) : false;
   return a !== choisi && b !== choisi;
 }
+let propriétésVisibles = true;
+const lienDePropriété = (l) => l.genre === "property" || l.genre === "restriction" || l.genre === "induced";
 
 /* ==================================================================
    LES ÉPINGLES, LE TEMPS DE LA PAGE.
@@ -878,14 +877,17 @@ function currentLobeCores(en3d) {
   if (now - lobeCoresTime < 2000 && lobeCoresIn3d === en3d) return lobeCores;
   lobeCoresTime = now;
   lobeCoresIn3d = en3d;
-  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, en3d ? (a.z || 0) - (b.z || 0) : 0);
+  const distanceAuCarré = (a, b) => {
+    const dx = a.x - b.x, dy = a.y - b.y, dz = en3d ? (a.z || 0) - (b.z || 0) : 0;
+    return dx * dx + dy * dy + dz * dz;
+  };
   const placed = S.noeuds.filter((n) => typeof n.x === "number");
   if (!placed.length) return (lobeCores = []);
   const centre = { x: 0, y: 0, z: 0 };
   for (const n of placed) { centre.x += n.x; centre.y += n.y; centre.z += n.z || 0; }
   centre.x /= placed.length; centre.y /= placed.length; centre.z /= placed.length;
-  const spread = placed.map((n) => distance(n, centre)).sort((a, b) => a - b);
-  const near = 0.25 * (spread[Math.floor(spread.length * 0.98)] || 1);
+  const spread = placed.map((n) => distanceAuCarré(n, centre)).sort((a, b) => a - b);
+  const near = 0.0625 * (spread[Math.floor(spread.length * 0.98)] || 1);
   lobeCores = [];
   for (const group of groupsByType.lobe.values()) {
     const own = [];
@@ -897,10 +899,10 @@ function currentLobeCores(en3d) {
     let densest = own[0], most = -1;
     for (const a of own) {
       let count = 0;
-      for (const b of own) if (distance(a, b) < near) count++;
+      for (const b of own) if (distanceAuCarré(a, b) < near) count++;
       if (count > most) { most = count; densest = a; }
     }
-    lobeCores.push({ group, core: own.filter((n) => distance(densest, n) < near) });
+    lobeCores.push({ group, core: own.filter((n) => distanceAuCarré(densest, n) < near) });
   }
   return lobeCores;
 }
@@ -1212,8 +1214,10 @@ document.getElementById("liberer").addEventListener("click", () => {
 
 // DR site: the size of the graph, written in the page by the export, is counted here.
 document.getElementById("compte").append(
+  (S.version ? " " + S.version : "") +
   " · " + direN("classes", S.noeuds.length) + " · " + direN("relations", S.liens.length)
 );
+if (S.source) document.getElementById("compte").title = "Loaded from " + S.source;
 
 /* ==================================================================
    LE PLEIN ÉCRAN.
@@ -1852,6 +1856,7 @@ function monter3d() {
 
   // Animate the actual nodes, not a recording or a second layout.
   let explosion = null;
+  let afficherAttributs = false;
   function finirExplosion() {
     if (!explosion) return;
     for (const p of explosion.positions.values()) {
@@ -1863,24 +1868,44 @@ function monter3d() {
     for (const [nom, force] of explosion.forces) g.d3Force(nom, force);
     explosion = null;
   }
-  function commencerExplosion(initiale = false) {
+  function commencerExplosion() {
     finirExplosion();
+    afficherAttributs = true;
     if (mouvementRéduit.matches || !S.noeuds.length) return;
     const positions = new Map();
     let x = 0, y = 0, z = 0;
     let index = 0;
     for (const n of S.noeuds) {
+      const i = index++;
+      const azimut = i * 2.399963;
+      const hauteur = 1 - 2 * ((i * 73 % 101) + 0.5) / 101;
+      const horizontal = Math.sqrt(1 - hauteur * hauteur);
       const p = { node: n, x: n.x, y: n.y, z: n.z || 0, r: n.r,
         fx: n.fx, fy: n.fy, fz: n.fz, vx: n.vx, vy: n.vy, vz: n.vz,
-        phase: ((index++ * 73) % 101) / 101 };
+        phase: ((i * 37) % 101) / 101,
+        dx: Math.cos(azimut) * horizontal, dy: Math.sin(azimut) * horizontal, dz: hauteur };
       positions.set(n.id, p);
       x += p.x; y += p.y; z += p.z;
     }
     x /= positions.size; y /= positions.size; z /= positions.size;
+    for (const p of positions.values()) {
+      p.tx = p.x - x; p.ty = p.y - y; p.tz = p.z - z;
+      p.rayon = Math.hypot(p.tx, p.ty, p.tz);
+      if (!p.rayon) continue;
+      p.tx /= p.rayon; p.ty /= p.rayon; p.tz /= p.rayon;
+      const projection = p.dx * p.tx + p.dy * p.ty + p.dz * p.tz;
+      p.dx -= projection * p.tx; p.dy -= projection * p.ty; p.dz -= projection * p.tz;
+      const longueur = Math.hypot(p.dx, p.dy, p.dz);
+      if (longueur > 1e-8) {
+        p.dx /= longueur; p.dy /= longueur; p.dz /= longueur;
+      } else {
+        p.dx = p.dy = p.dz = 0;
+      }
+    }
     // Coincident nodes make the charge force unnecessarily expensive.
     const forces = ["charge", "link"].map((nom) => [nom, g.d3Force(nom)]);
     for (const [nom] of forces) g.d3Force(nom, null);
-    explosion = { positions, forces, x, y, z, elapsed: 0, last: null, initiale };
+    explosion = { positions, forces, x, y, z, elapsed: 0, last: null };
     for (const p of positions.values()) {
       const n = p.node;
       n.x = n.fx = x; n.y = n.fy = y; n.z = n.fz = z;
@@ -1891,34 +1916,27 @@ function monter3d() {
     if (!explosion) return;
     if (explosion.last !== null) explosion.elapsed += temps - explosion.last;
     explosion.last = temps;
-    const t = Math.min(1, explosion.elapsed / 8000);
+    const t = Math.min(1, explosion.elapsed / 12000);
     for (const p of explosion.positions.values()) {
       const n = p.node;
-      const delay = p.phase * 0.14;
+      const delay = p.phase * 0.12;
       const u = Math.max(0, Math.min(1, (t - delay) / (1 - delay)));
-      const v = Math.max(0, (u - 0.52) / 0.48);
-      const scale = u < 0.52
-        ? 1.5 * Math.sin((u / 0.52) * Math.PI / 2)
-        : 1 + 0.5 * Math.pow(1 - v, 2) * Math.cos(v * Math.PI * 2);
-      const angle = Math.sin(Math.PI * u) * (p.phase - 0.5);
-      const dx = p.x - explosion.x, dy = p.y - explosion.y;
-      const cos = Math.cos(angle), sin = Math.sin(angle);
-      n.x = n.fx = explosion.x + (dx * cos - dy * sin) * scale;
-      n.y = n.fy = explosion.y + (dx * sin + dy * cos) * scale;
-      n.z = n.fz = explosion.z + (p.z - explosion.z) * scale;
+      const arrivée = 1 - Math.pow(1 - u, 2);
+      const courbe = 2 * (1 - u);
+      const dx = p.tx + p.dx * courbe, dy = p.ty + p.dy * courbe, dz = p.tz + p.dz * courbe;
+      const longueur = Math.hypot(dx, dy, dz) || 1;
+      const distance = p.rayon * arrivée / longueur;
+      n.x = n.fx = explosion.x + dx * distance;
+      n.y = n.fy = explosion.y + dy * distance;
+      n.z = n.fz = explosion.z + dz * distance;
     }
-    if (t === 1) {
-      const cadrerAprès = explosion.initiale && !choisi && !selectedGroup;
-      finirExplosion();
-      if (cadrerAprès) cadrer(900);
-    }
+    if (t === 1) finirExplosion();
   }
   const positionFinale = (n) => (explosion && explosion.positions.get(n.id)) || n;
   // A gesture takes precedence over the animation, including dragging or pinning.
-  function interrompreExplosion() {
-    const cadrerAprès = explosion && explosion.initiale && !choisi && !selectedGroup;
+  function interrompreExplosion(ev) {
+    if (ev && ev.target instanceof Element && ev.target.closest("#proprietes")) return;
     finirExplosion();
-    if (cadrerAprès) cadrer(0);
   }
   document.addEventListener("pointerdown", interrompreExplosion, true);
   document.addEventListener("keydown", interrompreExplosion, true);
@@ -2021,6 +2039,16 @@ function monter3d() {
     for (const l of data.links) {
       const o = l.__lineObj;
       if (!o) { manque = true; continue; }
+      const visible = propriétésVisibles || !lienDePropriété(l);
+      o.visible = visible;
+      if (l.__arrowObj) l.__arrowObj.visible = visible;
+      if (!o.__propriétéGardée) {
+        const rayonOriginal = o.raycast.bind(o);
+        o.raycast = (rc, is) => {
+          if (propriétésVisibles || !lienDePropriété(l)) rayonOriginal(rc, is);
+        };
+        o.__propriétéGardée = true;
+      }
       if (!protoL && o.material) protoL = o.material;
       const m = matériau(matsL, protoL, couleurL(l), voiléL(l));
       if (m && o.material !== m) o.material = m;
@@ -2034,6 +2062,22 @@ function monter3d() {
      non sa position d'alors : la physique les emmène avec lui. */
   couche.style.display = "";
   couche.innerHTML = "";
+  const toileAttributs = document.createElement("canvas");
+  toileAttributs.className = "explosion-attributs";
+  toileAttributs.hidden = true;
+  couche.appendChild(toileAttributs);
+  const dessinAttributs = toileAttributs.getContext("2d");
+  const attributsExplosion = [];
+  for (const n of S.noeuds) {
+    for (let i = 0; i < (n.attributs || []).length; i++) {
+      const angle = (attributsExplosion.length + 1) * 2.399963;
+      const z = 1 - 2 * (((attributsExplosion.length * 73) % 101) + 0.5) / 101;
+      const horizontal = Math.sqrt(1 - z * z);
+      const distance = (n.r || 4) + 24 + 8 * Math.sqrt(i);
+      attributsExplosion.push({ n, x: Math.cos(angle) * horizontal * distance,
+        y: Math.sin(angle) * horizontal * distance, z: z * distance });
+    }
+  }
   /* L'anneau de la classe ouverte. En HTML, comme les noms, et pour la
      même raison : dessiner un cercle dans la scène demanderait three, et
      l'embarquer une seconde fois coûterait un mégaoctet pour un rond. */
@@ -2156,7 +2200,8 @@ function monter3d() {
       for (const r of liensNommés) {
         const a = r.a, b = r.b;
         // DR site: the names of relations are those of the chosen class only
-        if (!choisi || typeof a.x !== "number" || typeof b.x !== "number" || voiléL(r.lien)) continue;
+        if (!choisi || (!propriétésVisibles && lienDePropriété(r.lien)) ||
+            typeof a.x !== "number" || typeof b.x !== "number" || voiléL(r.lien)) continue;
         let x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, z = ((a.z || 0) + (b.z || 0)) / 2;
         /* Sur SA courbe quand plusieurs relations relient les deux mêmes
            classes : le milieu d'une Bézier quadratique est à mi-chemin du
@@ -2215,6 +2260,46 @@ function monter3d() {
     return true;
   }
 
+  function dessinerAttributs(cam, l, h) {
+    if (!propriétésVisibles || !afficherAttributs || !attributsExplosion.length) {
+      toileAttributs.hidden = true;
+      return;
+    }
+    toileAttributs.hidden = false;
+    if (toileAttributs.width !== l || toileAttributs.height !== h) {
+      toileAttributs.width = l;
+      toileAttributs.height = h;
+    }
+    dessinAttributs.clearRect(0, 0, l, h);
+    const départ = { x: 0, y: 0, d: 1 }, arrivée = { x: 0, y: 0, d: 1 };
+    const écart = explosion ? Math.min(1, explosion.elapsed / 2500) : 1;
+    for (const éteint of [false, true]) {
+      dessinAttributs.globalAlpha = éteint ? 0.12 : 0.6;
+      dessinAttributs.strokeStyle = TH.encreLien;
+      dessinAttributs.fillStyle = TH.encreLien;
+      dessinAttributs.beginPath();
+      const points = [];
+      for (const a of attributsExplosion) {
+        const n = a.n;
+        if (voiléN(n.id) !== éteint ||
+            !projeter(cam, l, h, n.x, n.y, n.z || 0, départ) ||
+            !projeter(cam, l, h, n.x + a.x * écart, n.y + a.y * écart,
+              (n.z || 0) + a.z * écart, arrivée)) continue;
+        dessinAttributs.moveTo(départ.x, départ.y);
+        dessinAttributs.lineTo(arrivée.x, arrivée.y);
+        points.push([arrivée.x, arrivée.y]);
+      }
+      dessinAttributs.stroke();
+      dessinAttributs.beginPath();
+      for (const p of points) {
+        dessinAttributs.moveTo(p[0] + 2.5, p[1]);
+        dessinAttributs.arc(p[0], p[1], 2.5, 0, 2 * Math.PI);
+      }
+      dessinAttributs.fill();
+    }
+    dessinAttributs.globalAlpha = 1;
+  }
+
   /* FILET. La bibliothèque rend à la simulation le nœud qu'elle vient de
      traîner, et selon les versions elle le fait APRÈS nous avoir prévenus.
      Une épingle relâchée de la sorte est reposée à l'image suivante : le
@@ -2248,6 +2333,7 @@ function monter3d() {
       cam.updateMatrixWorld();
       const fov = ((cam.fov || 50) * Math.PI) / 180;
       const pxParUnite = h / (2 * Math.tan(fov / 2));
+      dessinerAttributs(cam, l, h);
       écrireLesNoms(cam, l, h, pxParUnite);
       /* Les anneaux d'épingle, posés puis suivis comme les noms. */
       for (const id of épinglés) {
@@ -2289,7 +2375,7 @@ function monter3d() {
   }
   requestAnimationFrame(replacer);
 
-  const cadrer = (ms) => {
+  const cadrer = (ms, facteur = 1) => {
     /* DR site: animated, the fit and the turn below are two moves at once,
        and the last one wins, keeping the distance and the target of before:
        after a lobe had been framed, the whole graph never came back. The pose
@@ -2321,11 +2407,11 @@ function monter3d() {
       cx /= noeudsFit.length; cy /= noeudsFit.length; cz /= noeudsFit.length;
       let rayon = 0;
       for (const n of noeudsFit) rayon = Math.max(rayon,
-        Math.hypot(n.x - cx, n.y - cy, (n.z || 0) - cz) * (explosion ? 1.5 : 1) + (n.r || 0));
+        Math.hypot(n.x - cx, n.y - cy, (n.z || 0) - cz) + (n.r || 0));
       const H = Math.max(1, hote.clientHeight);
       const tanDemiFov = Math.tan(((camFit.fov || 50) * Math.PI) / 360);
       const demiAngle = Math.atan((tanDemiFov * Math.min(hote.clientWidth || H, H)) / H);
-      const reculFit = Math.max(120, rayon / Math.sin(demiAngle));
+      const reculFit = Math.max(120, facteur * rayon / Math.sin(demiAngle));
       g.cameraPosition({ x: cx, y: cy, z: cz + reculFit }, { x: cx, y: cy, z: cz }, 0);
     } else {
       g.zoomToFit(0, 60);
@@ -2418,6 +2504,10 @@ function monter3d() {
        de sélection, en revanche, demande de repeindre les matériaux. */
     majÉpingles: () => {},
     rhabiller: () => { habits++; g.backgroundColor(TH.fond); },
+    majPropriétés: () => {
+      habits++;
+      if (!propriétésVisibles) toileAttributs.hidden = true;
+    },
     viser: (n) => {
       const cam = g.camera();
       const ctrl2 = g.controls && g.controls();
@@ -2433,10 +2523,10 @@ function monter3d() {
     ouverture: () => {
       setTimeout(() => {
         if (!vivant) return;
-        commencerExplosion(true);
-        cadrer(0);
+        commencerExplosion();
+        cadrer(0, 0.8);
       }, 60);
-      setTimeout(() => { if (vivant) cadrer(0); }, 400);
+      setTimeout(() => { if (vivant) cadrer(0, 0.8); }, 400);
     },
     explosion: commencerExplosion,
     // DR site: the names and the rings follow the graph again when it wakes up
@@ -2550,6 +2640,7 @@ function ouvrirLaVue(m) {
     b.classList.toggle("actif", b.dataset.v === m);
   }
   boutonExplosion.hidden = m !== "3d" || mouvementRéduit.matches;
+  document.getElementById("proprietes").hidden = m !== "3d";
   const aideDuMode = dire(m === "3d" ? "help3d" : "help2d");
   document.getElementById("aide").textContent = aideDuMode;
   // DR site: the same, over the graph, until the first gesture (cf. oublierLAstuce)
@@ -2574,6 +2665,14 @@ document.getElementById("recadrer").addEventListener("click", () => {
 const ZOOM_PAS = 1.6;
 document.getElementById("zoom-plus").addEventListener("click", () => { if (vue && vue.zoomer) vue.zoomer(ZOOM_PAS); });
 document.getElementById("zoom-moins").addEventListener("click", () => { if (vue && vue.zoomer) vue.zoomer(1 / ZOOM_PAS); });
+const boutonPropriétés = document.getElementById("proprietes");
+boutonPropriétés.addEventListener("click", () => {
+  propriétésVisibles = !propriétésVisibles;
+  boutonPropriétés.setAttribute("aria-pressed", String(propriétésVisibles));
+  boutonPropriétés.textContent = "Properties: " + (propriétésVisibles ? "on" : "off");
+  if (vue && vue.majPropriétés) vue.majPropriétés();
+  réveiller();
+});
 boutonExplosion.addEventListener("click", () => { if (vue && vue.explosion) vue.explosion(); });
 mouvementRéduit.addEventListener("change", () => {
   boutonExplosion.hidden = modeCourant !== "3d" || mouvementRéduit.matches;

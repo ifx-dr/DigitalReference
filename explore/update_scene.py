@@ -1,15 +1,15 @@
-"""Refresh the graph of the Explore page from a Digital Reference Observatory export.
+"""Refresh Explore layout/palette hints and the static home preview from an Observatory export.
 
 Usage:
     python explore/update_scene.py path/to/digital-reference-observatory-YYYYMMDD-HHMMSS.html
 
 The exported page is self-contained: its graph is the JSON of the <script id="scene"> block.
-That graph is written to explore/scene.js, which explore/viewer.html (the graph of the Explore
-page) loads, with its numbers rounded to two decimals. What the turning preview of the home page
+That graph is written to explore/scene.js, with its numbers rounded to two decimals.
+Explore fetches the current tibonto/dr Turtle ontology at startup; layout.js supplies only
+layout and palette hints, not the current ontology content. What the home page preview
 draws is written to explore/preview.js, twenty times smaller.
-Both are scripts that set a variable (window.DR_SCENE, window.DR_PREVIEW) rather than JSON files,
-because browsers do not let a page opened from the disk (file://) fetch a file, but do run its
-scripts.
+The outputs are scripts rather than JSON files.
+Serve Explore over HTTP(S): its live ontology loader uses a Web Worker.
 """
 import json
 import re
@@ -60,6 +60,20 @@ def preview(scene):
     return {"colours": colours, "lobes": lobes, "nodes": nodes, "links": links}
 
 
+def layout(scene):
+    """Keep only the seed fields used when mapping the current ontology."""
+    node_keys = ("id", "x", "y", "z", "r", "rf", "couleur", "couleur2", "curie", "lobes")
+    link_keys = ("genre", "couleur", "couleur2", "ep", "tirets")
+    result = {key: value for key, value in scene.items() if key not in ("noeuds", "liens")}
+    result["noeuds"] = [{key: node[key] for key in node_keys if key in node}
+                        for node in scene["noeuds"]]
+    links = {}
+    for link in scene["liens"]:
+        links.setdefault(link.get("genre"), {key: link[key] for key in link_keys if key in link})
+    result["liens"] = list(links.values())
+    return result
+
+
 def write_script(name, variable, value):
     output = Path(__file__).with_name(name)
     with open(output, "w", encoding="utf-8", newline="\n") as script:
@@ -84,6 +98,7 @@ def main():
 
     output = write_script("scene.js", "DR_SCENE", rounded(scene))
     print(f"{output}: {len(scene['noeuds'])} classes, {len(scene['liens'])} relations")
+    print(write_script("layout.js", "DR_LAYOUT", rounded(layout(scene))))
     print(write_script("preview.js", "DR_PREVIEW", preview(scene)))
 
     for version, library in LIBRARY_VERSION.findall(html):

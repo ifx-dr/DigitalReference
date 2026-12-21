@@ -239,18 +239,28 @@ document.addEventListener("DOMContentLoaded", function () {
     const fullScreenBtn = document.getElementById('fullScreenBtn');
     const closeBtn = document.getElementById('closeBtn');
     const srcUrl = "https://service.tib.eu/webvowl/#iri=https://raw.githubusercontent.com/tibonto/dr/master/DigitalReference.ttl";
+    let frameObserver;
 
     function loadVisualization() {
+        if (frameObserver) frameObserver.disconnect();
         if (!mainIframe.src) {
             mainIframe.src = srcUrl;
         }
     }
 
-    setTimeout(loadVisualization, 2000);
+    if ('IntersectionObserver' in window) {
+        frameObserver = new IntersectionObserver((entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) loadVisualization();
+        }, { rootMargin: '1000px 0px' });
+        frameObserver.observe(frameWrapper);
+    } else {
+        setTimeout(loadVisualization, 2000);
+    }
 
     // The existing iframe is enlarged instead of loading a second WebVOWL, so the graph keeps its state.
     // Where element full screen is not available (e.g. iPhone), the .is-fullscreen overlay is used alone.
     function openFullScreen() {
+        mainIframe.loading = 'eager';
         loadVisualization();
         // Keeps the page height while the frame is out of the page flow, otherwise the scroll position jumps
         frameSection.style.minHeight = frameSection.offsetHeight + 'px';

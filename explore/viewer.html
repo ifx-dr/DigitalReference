@@ -59,6 +59,7 @@
             <span id="vues">
                 <button type="button" data-v="2d">2D</button><button type="button" data-v="3d">3D</button>
             </span>
+            <button id="proprietes" type="button" aria-label="Show properties" aria-pressed="true" title="Show or hide property relations and attribute markers" hidden>Properties: on</button>
             <button id="plein" type="button">Full screen</button>
             <button id="theme" type="button" title="Light or dark theme" aria-label="Switch theme">
                 <svg class="lune" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 10.3A5.7 5.7 0 0 1 5.7 2.8a5.9 5.9 0 1 0 7.5 7.5Z"/></svg>
@@ -69,7 +70,8 @@
         </div>
         <div id="etat" role="status">Loading the Digital Reference…</div>
     </div>
-    <script src="scene.js" defer></script>
-    <script src="explore.js" defer></script>
+    <!-- layout.js supplies layout hints; the live Turtle source supplies graph content. -->
+    <script src="layout.js" defer></script>
+    <script src="live_load.js" defer></script>
 </body>
 </html>

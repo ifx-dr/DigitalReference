@@ -81,10 +81,10 @@ function renderOntology(data) {
     `;
         lobeDiv.appendChild(lobeDl);
 
-        lobe.subclasses.forEach(subclass => {
-            const subclassHTML = renderSubclass(subclass, lobe.name, 1); 
-            lobeDiv.innerHTML += subclassHTML;
-        });
+        const subclassesHTML = lobe.subclasses
+            .map(subclass => renderSubclass(subclass, lobe.name, 1))
+            .join('');
+        lobeDiv.insertAdjacentHTML('beforeend', subclassesHTML);
 
         container.appendChild(lobeDiv);
     });
