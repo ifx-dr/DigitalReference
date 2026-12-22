@@ -160,6 +160,39 @@
       }, placement(id), commentaire ? { commentaire } : {});
     });
     const parId = new Map(noeuds.map((n) => [n.id, n]));
+    function expression(term, vus = new Set()) {
+      if (term.termType === "NamedNode") return label(term.value);
+      if (term.termType !== "BlankNode" || vus.has(key(term))) return "Anonymous OWL expression";
+      vus.add(key(term));
+      for (const [predicate, séparateur] of [[OWL + "unionOf", " or "], [OWL + "intersectionOf", " and "]]) {
+        const tête = valeurs(term, predicate)[0];
+        if (!tête) continue;
+        const éléments = [];
+        let courant = tête;
+        while (courant && courant.value !== RDF + "nil" && !vus.has(key(courant))) {
+          vus.add(key(courant));
+          for (const item of valeurs(courant, RDF + "first")) éléments.push(expression(item, vus));
+          courant = valeurs(courant, RDF + "rest")[0];
+        }
+        return courant && courant.value === RDF + "nil" && éléments.length
+          ? "(" + éléments.join(séparateur) + ")" : "Anonymous OWL expression";
+      }
+      return "Anonymous OWL expression";
+    }
+    const propriétés = [];
+    for (const [ids, genre] of [[propriétésObjet, "Object property"], [propriétésDonnées, "Datatype property"]]) {
+      for (const id of ids) {
+        const sujet = named(id);
+        propriétés.push({
+          id, label: label(id), genre,
+          domaines: valeurs(sujet, RDFS + "domain").map((t) => expression(t)),
+          portées: valeurs(sujet, RDFS + "range").map((t) => expression(t)),
+          inverses: valeurs(sujet, OWL + "inverseOf").map((t) => expression(t)),
+          parents: valeurs(sujet, RDFS + "subPropertyOf").map((t) => expression(t)),
+          commentaire: littéral(sujet, [SKOS + "definition", RDFS + "comment"]),
+        });
+      }
+    }
     const styles = new Map();
     for (const l of modèle.liens) if (!styles.has(l.genre)) styles.set(l.genre, l);
     const liens = [], vus = new Set();
@@ -211,7 +244,7 @@
         const n = parId.get(domaine);
         if (!n) continue;
         if (!n.attributs) n.attributs = [];
-        n.attributs.push([label(id), portée]);
+        n.attributs.push([label(id), portée, id]);
       }
     }
     for (const q of quads) {
@@ -224,7 +257,7 @@
     }
     const ontologie = [...types(OWL + "Ontology")][0];
     const version = ontologie ? littéral(named(ontologie), [OWL + "versionInfo"]) : "";
-    return Object.assign({}, modèle, { noeuds, liens, version });
+    return Object.assign({}, modèle, { noeuds, liens, propriétés, version });
   }
 
   root.DR_LIVE_SCENE = construireScene;

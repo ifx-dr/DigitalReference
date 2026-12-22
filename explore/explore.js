@@ -23,7 +23,7 @@ const M = {
   lang: "en",
   zeroSingulier: false,
   mots: {
-    noMatch: "No class, lobe or module by that name",
+    noMatch: "No class, property, lobe or module by that name",
     fullscreen: "Full screen",
     fullscreenExit: "Exit full screen",
     pin: "Pin",
@@ -32,8 +32,8 @@ const M = {
     unpinHint: "Hand this class back to the simulation",
     importedFrom: "imported from {source}",
     firstN: "The first {n}:",
-    help2d: "Drag to move · scroll to zoom · click a class",
-    help3d: "Drag to move · right-drag to turn · scroll to zoom · click a lobe name or a class",
+    help2d: "Drag to move · scroll to zoom · click a lobe, class or property",
+    help3d: "Drag to move · right-drag to turn · scroll to zoom · click a lobe, class or property",
     helpTouch: "Drag to move · pinch to zoom · tap a class",
     back: "Back to {name}",
     subclassOf: "Subclass of",
@@ -70,6 +70,7 @@ function direN(base, combien) {
   return dire(base + (un ? "_one" : "_other"), { n: combien.toLocaleString(M.lang) });
 }
 const parId = new Map(S.noeuds.map((n) => [n.id, n]));
+const propriétésParId = new Map((S.propriétés || []).map((p) => [p.id, p]));
 const hote = document.getElementById("toile");
 const couche = document.getElementById("noms");
 const mouvementRéduit = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -179,6 +180,7 @@ const épinglés = new Set();
 function basculerÉpingle(id) {
   const n = parId.get(id);
   if (!n) return;
+  if (vue && vue.libérerPourInteragir) vue.libérerPourInteragir(n);
   if (épinglés.has(id)) {
     épinglés.delete(id);
     n.fx = null; n.fy = null; n.fz = null;
@@ -218,6 +220,7 @@ function reposerLesÉpingles() {
    La classe ouverte est retenue AU-DESSUS des deux vues : on garde sa
    fiche en basculant de 2D en 3D, comme dans l'application. ========= */
 var choisi = null;
+let propriétéChoisie = null;
 
 function bloc(balise, classe, texte) {
   const el = document.createElement(balise);
@@ -345,6 +348,7 @@ function rhabillerTout() {
 }
 
 function montrerFiche(id) {
+  propriétéChoisie = null;
   const n = id ? parId.get(id) : null;
   if (n && id !== choisi) noterLePas();
   choisi = n ? id : null;
@@ -420,7 +424,15 @@ function montrerFiche(id) {
     const tbody = document.createElement("tbody");
     for (const a of n.attributs) {
       const tr = document.createElement("tr");
-      tr.appendChild(bloc("td", null, a[0]));
+      const nom = bloc("td");
+      const propriété = propriétésParId.get(a[2]);
+      if (propriété) {
+        const bouton = bloc("button", "lien-classe", a[0]);
+        bouton.type = "button";
+        bouton.addEventListener("click", () => montrerPropriété(propriété));
+        nom.appendChild(bouton);
+      } else nom.textContent = a[0];
+      tr.appendChild(nom);
       tr.appendChild(bloc("td", "portee", a[1] || ""));
       tbody.appendChild(tr);
     }
@@ -474,6 +486,27 @@ function montrerFiche(id) {
   écrireLAdresse();
 }
 
+function montrerPropriété(propriété) {
+  montrerFiche(null);
+  propriétéChoisie = propriété;
+  groupCardShown = false;
+  corps.textContent = "";
+  corps.appendChild(bloc("h2", null, propriété.label));
+  corps.appendChild(bloc("div", "curie", propriété.id));
+  corps.appendChild(bloc("p", "badge", propriété.genre));
+  if (propriété.commentaire) ajouterDéfinition(propriété.commentaire);
+  for (const [titre, valeurs] of [
+    ["Domain", propriété.domaines], ["Range", propriété.portées],
+    ["Inverse of", propriété.inverses], ["Subproperty of", propriété.parents],
+  ]) {
+    if (!valeurs.length) continue;
+    corps.appendChild(bloc("h4", null, titre));
+    for (const valeur of valeurs) corps.appendChild(bloc("div", null, valeur));
+  }
+  panneau.hidden = false;
+  panneau.scrollTop = 0;
+}
+
 function écrireÉtatÉpingle(bouton, id) {
   const posée = épinglés.has(id);
   bouton.textContent = "📌 " + dire(posée ? "unpin" : "pin");
@@ -505,13 +538,17 @@ function viserChoisi() {
 /* DR site: the cross and Escape close the class first, then the lobe or
    module. Escape in the search field only empties the field. */
 function fermerLaFiche() {
-  if (choisi) montrerFiche(null);
+  if (propriétéChoisie) {
+    propriétéChoisie = null;
+    if (selectedGroup) showGroupCard();
+    else panneau.hidden = true;
+  } else if (choisi) montrerFiche(null);
   else if (selectedGroup) selectGroup(null);
 }
 document.getElementById("fiche-x").addEventListener("click", fermerLaFiche);
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape" || (ev.target.closest && ev.target.closest("#recherche"))) return;
-  if (choisi || selectedGroup) fermerLaFiche();
+  if (propriétéChoisie || choisi || selectedGroup) fermerLaFiche();
 });
 // DR site: + and − zoom, / goes to the search field, as long as one is not typing
 document.addEventListener("keydown", (ev) => {
@@ -622,6 +659,7 @@ function selectGroup(group) {
   if (group && (group !== selectedGroup || choisi)) noterLePas();
   selectedGroup = group || null;
   choisi = null;
+  propriétéChoisie = null;
   groupCardShown = false;
   rhabillerTout();
   renderGroupList();
@@ -1031,6 +1069,9 @@ const repliés = S.noeuds.map((n) => ({
   n: n,
   cle: sansAccents(n.label) + " " + sansAccents(n.curie),
 }));
+const propriétésRepliées = [...propriétésParId.values()].map((p) => ({
+  p, cle: sansAccents(p.label) + " " + sansAccents(p.id),
+}));
 const PLAFOND_RESULTATS = 14;
 // DR site: the lobes and the modules are found too, before the classes
 const groupesRepliés = [...groupsByType.lobe.values(), ...groupsByType.module.values()]
@@ -1057,8 +1098,11 @@ function chercher(texte) {
     (i === 0 || r.cle[i - 1] === " " ? debut : dedans).push(r.n);
     if (debut.length >= PLAFOND_RESULTATS) break;
   }
-  const trouvés = debut.concat(dedans).slice(0, PLAFOND_RESULTATS - groupes.length);
-  if (!trouvés.length && !groupes.length) {
+  const propriétés = propriétésRepliées.filter((r) => r.cle.includes(q))
+    .sort((a, b) => Number(!a.cle.startsWith(q)) - Number(!b.cle.startsWith(q)))
+    .slice(0, 5).map((r) => r.p);
+  const trouvés = debut.concat(dedans).slice(0, PLAFOND_RESULTATS - groupes.length - propriétés.length);
+  if (!trouvés.length && !groupes.length && !propriétés.length) {
     listeRes.appendChild(bloc("li", "rien", dire("noMatch")));
     listeRes.hidden = false;
     return;
@@ -1086,6 +1130,16 @@ function chercher(texte) {
       b.title = n.curie;
     }
     b.addEventListener("click", () => { ouvrirDepuisLaRecherche(n.id); });
+    li.appendChild(b);
+    listeRes.appendChild(li);
+  }
+  for (const propriété of propriétés) {
+    const li = document.createElement("li");
+    const b = bloc("button", null);
+    b.type = "button";
+    b.appendChild(bloc("span", "r-label", propriété.label));
+    b.appendChild(bloc("span", "r-curie", propriété.genre));
+    b.addEventListener("click", () => { montrerPropriété(propriété); fermerLaRecherche(); });
     li.appendChild(b);
     listeRes.appendChild(li);
   }
@@ -1168,6 +1222,24 @@ function ecrireLaLegende() {
     ligne.appendChild(bloc("span", null, e.nom));
     corpsLegende.appendChild(ligne);
   }
+  const ligne = bloc("div", "ligne");
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("viewBox", "0 0 26 8");
+  svg.setAttribute("width", "26");
+  svg.setAttribute("height", "8");
+  const carré = document.createElementNS(SVGNS, "rect");
+  carré.setAttribute("x", "5"); carré.setAttribute("y", "1");
+  carré.setAttribute("width", "6"); carré.setAttribute("height", "6");
+  carré.setAttribute("fill", TH.second ? "#8ab7ef" : "#3976b9");
+  svg.appendChild(carré);
+  const rond = document.createElementNS(SVGNS, "circle");
+  rond.setAttribute("cx", "18"); rond.setAttribute("cy", "4"); rond.setAttribute("r", "3");
+  rond.setAttribute("fill", TH.second ? "#e5ba58" : "#c58a16");
+  svg.appendChild(rond);
+  ligne.appendChild(svg);
+  ligne.appendChild(bloc("span", null, "Object / datatype markers"));
+  corpsLegende.appendChild(ligne);
+  teteLegende.title = "In 3D, arrowheads appear when zoomed in or when a class is selected.";
   boiteLegende.hidden = false;
 }
 teteLegende.addEventListener("click", () => {
@@ -1324,20 +1396,22 @@ function forceEcartement() {
    répulsion seule suffit à tenir un grand graphe écarté, et c'est ce que
    fait déjà l'application sur les vues les plus peuplées. */
 const PLAFOND_ECARTEMENT = 420;
+let échelleDisposition3d = 1;
 
 function poserLesForces(g, en3d) {
   const e = S.ecartement || 1;
+  const échelle = en3d ? échelleDisposition3d : 1;
   const charge = g.d3Force("charge");
   if (charge) {
-    if (charge.strength) charge.strength((n) => (en3d ? -30 - 2.2 * n.rf : -34 - 3.4 * n.rf) * e);
-    if (charge.distanceMax) charge.distanceMax((en3d ? 420 : 900) * e);
+    if (charge.strength) charge.strength((n) => (en3d ? -30 - 2.2 * n.rf : -34 - 3.4 * n.rf) * e * échelle * échelle);
+    if (charge.distanceMax) charge.distanceMax((en3d ? 420 : 900) * e * échelle);
     if (charge.theta) charge.theta(1.2);
   }
   const lien = g.d3Force("link");
   if (lien && lien.distance) {
     lien.distance((l) => (en3d
       ? 30 + 1.2 * ((l.source.rf || 4) + (l.target.rf || 4))
-      : 38 + 1.6 * ((l.source.rf || 6) + (l.target.rf || 6))) * e);
+      : 38 + 1.6 * ((l.source.rf || 6) + (l.target.rf || 6))) * e * échelle);
   }
   /* Les deux forces qui RAMÈNENT un nœud lâché reçoivent l'alpha
      planchonné : sans cela il resterait planté là où on l'a laissé, et
@@ -1352,6 +1426,159 @@ function poserLesForces(g, en3d) {
   }
   if (!en3d && S.noeuds.length <= PLAFOND_ECARTEMENT) g.d3Force("ecart", forceEcartement());
   g.d3Force("respiration", forceRespiration(en3d));
+}
+
+function créerExplosion(g, en3d) {
+  let état = null;
+  function finir() {
+    if (!état) return;
+    for (const p of état.positions.values()) {
+      const n = p.node;
+      n.x = p.x; n.y = p.y;
+      n.fx = p.fx; n.fy = p.fy;
+      n.vx = 0; n.vy = 0;
+      if (en3d) { n.z = p.z; n.fz = p.fz; n.vz = 0; }
+    }
+    for (const { node } of état.retenus.values()) {
+      if (épinglés.has(node.id)) continue;
+      node.fx = null; node.fy = null;
+      node.vx = 0; node.vy = 0;
+      if (en3d) { node.fz = null; node.vz = 0; }
+    }
+    for (const [nom, force] of état.forces) g.d3Force(nom, force);
+    état = null;
+  }
+  function commencer() {
+    finir();
+    if (mouvementRéduit.matches || !S.noeuds.length) return;
+    const positions = new Map();
+    let x = 0, y = 0, z = 0, index = 0;
+    for (const n of S.noeuds) {
+      const i = index++, azimut = i * 2.399963;
+      const hauteur = 1 - 2 * ((i * 73 % 101) + 0.5) / 101;
+      const horizontal = en3d ? Math.sqrt(1 - hauteur * hauteur) : 1;
+      const p = { node: n, x: n.x, y: n.y, z: n.z || 0, r: n.r,
+        fx: n.fx, fy: n.fy, fz: n.fz,
+        phase: ((i * 37) % 101) / 101,
+        dx: Math.cos(azimut) * horizontal, dy: Math.sin(azimut) * horizontal,
+        dz: en3d ? hauteur : 0 };
+      positions.set(n.id, p);
+      x += p.x; y += p.y; z += en3d ? p.z : 0;
+    }
+    x /= positions.size; y /= positions.size; z /= positions.size;
+    for (const p of positions.values()) {
+      p.tx = p.x - x; p.ty = p.y - y; p.tz = en3d ? p.z - z : 0;
+      p.rayon = Math.hypot(p.tx, p.ty, p.tz);
+      if (!p.rayon) continue;
+      p.tx /= p.rayon; p.ty /= p.rayon; p.tz /= p.rayon;
+      const projection = p.dx * p.tx + p.dy * p.ty + p.dz * p.tz;
+      p.dx -= projection * p.tx; p.dy -= projection * p.ty; p.dz -= projection * p.tz;
+      const longueur = Math.hypot(p.dx, p.dy, p.dz);
+      if (longueur > 1e-8) {
+        p.dx /= longueur; p.dy /= longueur; p.dz /= longueur;
+      } else {
+        p.dx = p.dy = p.dz = 0;
+      }
+    }
+    // Avoid force and collision work while the nodes share their starting point.
+    const forces = ["charge", "link", "ecart"]
+      .map((nom) => [nom, g.d3Force(nom)]).filter(([, force]) => force);
+    for (const [nom] of forces) g.d3Force(nom, null);
+    état = { positions, retenus: new Map(), forces, x, y, z, elapsed: 0, last: null };
+    for (const p of positions.values()) {
+      const n = p.node;
+      n.x = n.fx = x; n.y = n.fy = y;
+      n.vx = n.vy = 0;
+      if (en3d) { n.z = n.fz = z; n.vz = 0; }
+    }
+  }
+  function avancer(temps) {
+    if (!état) return;
+    if (état.last !== null) état.elapsed += temps - état.last;
+    état.last = temps;
+    const t = Math.min(1, état.elapsed / 18000);
+    for (const p of état.retenus.values()) {
+      p.node.x = p.node.fx = p.x;
+      p.node.y = p.node.fy = p.y;
+      if (en3d) p.node.z = p.node.fz = p.z;
+    }
+    for (const p of état.positions.values()) {
+      const n = p.node;
+      const delay = p.phase * 0.12;
+      const u = Math.max(0, Math.min(1, (t - delay) / (1 - delay)));
+      const arrivée = 1 - Math.pow(1 - u, 2.2);
+      const courbe = 1.6 * (1 - u);
+      const dx = p.tx + p.dx * courbe, dy = p.ty + p.dy * courbe, dz = p.tz + p.dz * courbe;
+      const longueur = Math.hypot(dx, dy, dz) || 1;
+      const distance = p.rayon * arrivée / longueur;
+      n.x = n.fx = état.x + dx * distance;
+      n.y = n.fy = état.y + dy * distance;
+      if (en3d) n.z = n.fz = état.z + dz * distance;
+    }
+    if (t === 1) { finir(); réveiller(); }
+    return t;
+  }
+  function retirer(n) {
+    if (!état) return;
+    état.retenus.delete(n.id);
+    const p = état.positions.get(n.id);
+    if (!p) return;
+    état.positions.delete(n.id);
+    n.fx = p.fx; n.fy = p.fy;
+    if (en3d) n.fz = p.fz;
+  }
+  function retenir(n) {
+    if (!état) return false;
+    état.retenus.set(n.id, { node: n, x: n.x, y: n.y, z: n.z || 0 });
+    n.fx = n.x; n.fy = n.y;
+    if (en3d) n.fz = n.z;
+    return true;
+  }
+  const adapterMouvement = () => { if (mouvementRéduit.matches) finir(); };
+  mouvementRéduit.addEventListener("change", adapterMouvement);
+  return {
+    commencer, finir, avancer, retirer, retenir,
+    état: () => état,
+    positionFinale: (n) => (état && état.positions.get(n.id)) || n,
+    reprendre: () => { if (état) état.last = null; },
+    detruire: () => {
+      finir();
+      mouvementRéduit.removeEventListener("change", adapterMouvement);
+    },
+  };
+}
+
+function créerZoomAutomatique(appliquer) {
+  let précédent = null;
+  const annuler = () => { précédent = null; };
+  const geste = (ev) => {
+    if (ev.target instanceof Element &&
+        ev.target.closest("#toile, #zoom, #recherche, #groupes, #fiche")) annuler();
+  };
+  const clavier = (ev) => {
+    if (["+", "=", "-", "/"].includes(ev.key) ||
+        (ev.target instanceof Element && ev.target.closest("#recherche, #groupes, #fiche, #zoom"))) annuler();
+  };
+  document.addEventListener("pointerdown", geste, true);
+  document.addEventListener("wheel", geste, true);
+  document.addEventListener("keydown", clavier, true);
+  return {
+    commencer: () => { précédent = 1; },
+    avancer: (t) => {
+      if (précédent === null || t === undefined) return;
+      const fondu = t * t * t * (10 + t * (6 * t - 15));
+      const facteur = 1 + 0.3 * fondu;
+      appliquer(facteur / précédent);
+      précédent = facteur;
+      if (t === 1) annuler();
+    },
+    annuler,
+    detruire: () => {
+      document.removeEventListener("pointerdown", geste, true);
+      document.removeEventListener("wheel", geste, true);
+      document.removeEventListener("keydown", clavier, true);
+    },
+  };
 }
 
 /* ---- Ce qui est commun aux deux vues ---- */
@@ -1400,11 +1627,20 @@ function reglagesCommuns(g) {
 }
 
 /* ================================ 2D ================================ */
+// The opening view intentionally extends beyond the viewport; Fit still shows the whole graph.
+const ZOOM_INITIAL_2D = 3.2;
+const DISTANCE_INITIALE_3D = 0.32;
+
 function monter2d() {
+  hote.style.visibility = "hidden";
   const g = new ForceGraph(hote);
+  const animation = créerExplosion(g, false);
+  const zoomAuto = créerZoomAutomatique((facteur) => g.zoom(g.zoom() / facteur, 0));
+  let prêtÀMontrer = false;
   reglagesCommuns(g)
     .minZoom(0.02)
     .maxZoom(24)
+    .linkVisibility((l) => propriétésVisibles || !lienDePropriété(l))
     .linkWidth((l) => l.ep)
     /* Le rayon DESSINÉ, que la bibliothèque prend pour poser la pointe
        (racine carrée de la valeur × taille relative). Sans lui elle croit
@@ -1471,9 +1707,32 @@ function monter2d() {
   }
   let écritsAvant = new Map();
   let lobesÉcrits = [];
+  const attributs2d = [];
+  for (const n of S.noeuds) {
+    for (let i = 0; i < (n.attributs || []).length; i++) {
+      const propriété = propriétésParId.get(n.attributs[i][2]);
+      if (!propriété) continue;
+      const angle = (attributs2d.length + 1) * 2.399963;
+      const distance = (n.r || 4) + 24 + 8 * Math.sqrt(i);
+      attributs2d.push({ n, propriété, x: Math.cos(angle) * distance, y: Math.sin(angle) * distance });
+    }
+  }
+  let liensPropriétés = [];
+  function milieuLien2d(l, p) {
+    const a = l.source, b = l.target;
+    if (!a || !b || typeof a.x !== "number" || typeof b.x !== "number") return false;
+    p.x = (a.x + b.x) / 2;
+    p.y = (a.y + b.y) / 2;
+    if (l.courbure) {
+      p.x += l.courbure * (b.y - a.y) / 2;
+      p.y -= l.courbure * (b.x - a.x) / 2;
+    }
+    return true;
+  }
 
   /* Les noms, par-dessus tous les disques — posés avant, ils passeraient
      dessous. Ils suivent leur nœud : la physique les déplace avec lui. */
+  g.onRenderFramePre(() => zoomAuto.avancer(animation.avancer(performance.now())));
   g.onRenderFramePost((ctx, echelle) => {
     /* Le même filet qu'en volume : une épingle rendue à la simulation par
        la bibliothèque est reposée à l'image suivante. */
@@ -1489,6 +1748,43 @@ function monter2d() {
     ctx.miterLimit = 2;
     const police = CHIP_FONT_SIZE / echelle;
     const policeLien = (S.policeLien || 12) / echelle;
+
+    if (propriétésVisibles) {
+      ctx.save();
+      const p = { x: 0, y: 0 };
+      const étatExplosion = animation.état();
+      const écart = étatExplosion ? Math.min(1, étatExplosion.elapsed / 2500) : 1;
+      for (const éteint of choisi || selectedGroup ? [false, true] : [false]) {
+        ctx.globalAlpha = éteint ? 0.12 : 0.6;
+        ctx.lineWidth = 1 / echelle;
+        ctx.strokeStyle = TH.encreLien;
+        ctx.beginPath();
+        for (const a of attributs2d) {
+          if (voiléN(a.n.id) !== éteint || typeof a.n.x !== "number" || typeof a.n.y !== "number") continue;
+          ctx.moveTo(a.n.x, a.n.y);
+          ctx.lineTo(a.n.x + a.x * écart, a.n.y + a.y * écart);
+        }
+        ctx.stroke();
+        ctx.fillStyle = TH.second ? "#e5ba58" : "#c58a16";
+        ctx.beginPath();
+        for (const a of attributs2d) {
+          if (voiléN(a.n.id) !== éteint || typeof a.n.x !== "number" || typeof a.n.y !== "number") continue;
+          const x = a.n.x + a.x * écart, y = a.n.y + a.y * écart, rayon = 2.5 / echelle;
+          ctx.moveTo(x + rayon, y);
+          ctx.arc(x, y, rayon, 0, 2 * Math.PI);
+        }
+        ctx.fill();
+        ctx.globalAlpha = éteint ? 0.12 : 0.8;
+        ctx.fillStyle = TH.second ? "#8ab7ef" : "#3976b9";
+        ctx.beginPath();
+        for (const l of liensPropriétés) {
+          if (voiléL(l) !== éteint || !milieuLien2d(l, p)) continue;
+          ctx.rect(p.x - 2 / echelle, p.y - 2 / echelle, 4 / echelle, 4 / echelle);
+        }
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     /* DR site: the names are chosen in screen pixels (cf. WHICH NAMES TO
        WRITE), then written in the coordinates of the graph. */
@@ -1535,7 +1831,7 @@ function monter2d() {
       }
       for (const l of g.graphData().links) {
         // DR site: the names of relations are those of the chosen class only
-        if (!l.nom || !choisi || voiléL(l)) continue;
+        if (!l.rel || !choisi || voiléL(l) || (!propriétésVisibles && lienDePropriété(l))) continue;
         const a = l.source, b = l.target;
         if (!a || typeof a.x !== "number" || !b || typeof b.x !== "number") continue;
         const t = l.lt === undefined ? 0.5 : l.lt;
@@ -1560,8 +1856,8 @@ function monter2d() {
         }
         const p = àLÉcran(mx, my);
         if (!p) continue;
-        candidats.push({ kind: "relation", key: "lien:" + a.id + ">" + b.id + ":" + l.nom, text: l.nom, tier: 4, weight: 1,
-          x: p.x, y: p.y, w: textWidth(l.nom, LINK_FONT), h: (S.policeLien || 12) + 3, gx: mx, gy: my });
+        candidats.push({ kind: "relation", key: "lien:" + a.id + ">" + b.id + ":" + l.rel, text: l.rel, tier: 2, weight: 12,
+          x: p.x, y: p.y, w: textWidth(l.rel, LINK_FONT), h: (S.policeLien || 12) + 3, gx: mx, gy: my });
       }
     }
     const { placed: écrits, places } = placeLabels(candidats, écritsAvant, zonesOccupées(), budgetDeNoms(),
@@ -1632,9 +1928,12 @@ function monter2d() {
       ctx.fillText(c.group.name, gauche + (LOBE_PAD + LOBE_DOT) / echelle, milieu);
     }
     ctx.globalAlpha = 1;
+    if (prêtÀMontrer) { hote.style.visibility = ""; prêtÀMontrer = false; }
   });
 
   g.graphData({ nodes: S.noeuds, links: liensBruts.map((l) => Object.assign({}, l)) });
+  liensPropriétés = g.graphData().links.filter((l) =>
+    l.genre === "property" && propriétésParId.has(l.propriété));
   poserLesForces(g, false);
   reposerLesÉpingles();
   couche.style.display = "none";
@@ -1670,7 +1969,7 @@ function monter2d() {
      tremble un peu sur un clic franc. */
   const SEUIL_CLIC = 3;
   const glisse = { n: null, dx: 0, dy: 0, pointeur: -1, bouge: false, x0: 0, y0: 0 };
-  const presseFond = { actif: false, x0: 0, y0: 0 };
+  const presseFond = { actif: false, x0: 0, y0: 0, propriété: null, lobe: null };
   const sous = (ev) => {
     const p = g.screen2GraphCoords(ev.clientX - cadre.left, ev.clientY - cadre.top);
     const k = g.zoom() || 1;
@@ -1687,19 +1986,49 @@ function monter2d() {
     const x = ev.clientX - cadre.left, y = ev.clientY - cadre.top;
     return lobesÉcrits.find((c) => Math.abs(x - c.x) <= c.w / 2 && Math.abs(y - c.y) <= c.h / 2);
   };
+  const propriétéSous = (ev) => {
+    if (!propriétésVisibles) return null;
+    const p = g.screen2GraphCoords(ev.clientX - cadre.left, ev.clientY - cadre.top);
+    const k = g.zoom() || 1;
+    const rayon = ev.pointerType === "touch" ? 9 : 6;
+    const étatExplosion = animation.état();
+    const écart = étatExplosion ? Math.min(1, étatExplosion.elapsed / 2500) : 1;
+    let meilleure = null, distance = rayon * rayon;
+    const vérifier = (x, y, propriété) => {
+      const d = ((x - p.x) ** 2 + (y - p.y) ** 2) * k * k;
+      if (d < distance) { meilleure = propriété; distance = d; }
+    };
+    for (const a of attributs2d) {
+      if (!voiléN(a.n.id) && typeof a.n.x === "number" && typeof a.n.y === "number") {
+        vérifier(a.n.x + a.x * écart, a.n.y + a.y * écart, a.propriété);
+      }
+    }
+    const milieu = { x: 0, y: 0 };
+    for (const l of liensPropriétés) {
+      if (!voiléL(l) && milieuLien2d(l, milieu)) {
+        vérifier(milieu.x, milieu.y, propriétésParId.get(l.propriété));
+      }
+    }
+    return meilleure ? { propriété: meilleure, distance: Math.sqrt(distance) } : null;
+  };
   const debut = (ev) => {
     if (ev.button !== 0 || glisse.n) return;
     const t = sous(ev);
+    const propriété = propriétéSous(ev);
+    const lobe = nomDeLobeSous(ev);
     // DR site: a lobe name is above the classes it covers, as in 3D
-    if (!t.n || nomDeLobeSous(ev)) {
+    if (!t.n || lobe || (propriété && propriété.distance <= 3)) {
       /* Rien sous le doigt : la vue se déplacera, comme il faut — et si
          elle ne se déplace pas, c'était un clic dans le vide, qui ferme
          la fiche. */
       presseFond.actif = true;
       presseFond.x0 = ev.clientX;
       presseFond.y0 = ev.clientY;
+      presseFond.propriété = propriété && propriété.propriété;
+      presseFond.lobe = lobe;
       return;
     }
+    animation.retirer(t.n);
     glisse.n = t.n;
     glisse.bouge = false;
     glisse.x0 = ev.clientX;
@@ -1733,12 +2062,14 @@ function monter2d() {
           Math.abs(ev.clientY - presseFond.y0) <= SEUIL_CLIC;
         if (immobile) {
           // DR site: a click on the name of a lobe chooses it.
-          const lobe = nomDeLobeSous(ev);
-          if (lobe) toggleLobe(lobe.group);
+          if (presseFond.lobe) toggleLobe(presseFond.lobe.group);
+          else if (presseFond.propriété && propriétésVisibles) montrerPropriété(presseFond.propriété);
           else montrerFiche(null);
         }
       }
       presseFond.actif = false;
+      presseFond.propriété = null;
+      presseFond.lobe = null;
       return;
     }
     if (ev.pointerId !== glisse.pointeur && ev.type !== "pointercancel") return;
@@ -1749,7 +2080,7 @@ function monter2d() {
     if (épinglés.has(n.id)) {
       n.fx = n.x;
       n.fy = n.y;
-    } else {
+    } else if (!animation.retenir(n)) {
       n.fx = null;
       n.fy = null;
     }
@@ -1762,16 +2093,41 @@ function monter2d() {
   toile2d.addEventListener("pointerup", fin);
   toile2d.addEventListener("pointercancel", fin);
 
+  function boîteFinale(filtre) {
+    const nodes = g.graphData().nodes.filter(filtre).map(animation.positionFinale);
+    if (!nodes.length) return null;
+    const box = { x: [Infinity, -Infinity], y: [Infinity, -Infinity] };
+    for (const n of nodes) {
+      box.x[0] = Math.min(box.x[0], n.x - n.r);
+      box.x[1] = Math.max(box.x[1], n.x + n.r);
+      box.y[0] = Math.min(box.y[0], n.y - n.r);
+      box.y[1] = Math.max(box.y[1], n.y + n.r);
+    }
+    return box;
+  }
+  function commencerExplosion() {
+    animation.commencer();
+    if (animation.état() && !choisi && !selectedGroup) zoomAuto.commencer();
+  }
+  let vivant = true;
   return {
     g,
-    cadrer: () => g.zoomToFit(400, 46),
+    cadrer: () => {
+      if (!animation.état()) { g.zoomToFit(400, 46); return; }
+      const box = boîteFinale(() => true);
+      if (!box) return;
+      const k = Math.min((hote.clientWidth - 92) / Math.max(1, box.x[1] - box.x[0]),
+        (hote.clientHeight - 92) / Math.max(1, box.y[1] - box.y[0]));
+      g.centerAt((box.x[0] + box.x[1]) / 2, (box.y[0] + box.y[1]) / 2, 400);
+      g.zoom(Math.max(0.02, k), 400);
+    },
     viser: (n) => g.centerAt(n.x, n.y, 500),
     // DR site: the + and − buttons
     zoomer: (f) => g.zoom(g.zoom() * f, 250),
     /* DR site: frame some classes in the part of the canvas that the
        panels leave free. */
     frameNodes: (filtre, ms, margins) => {
-      const box = g.getGraphBbox(filtre);
+      const box = animation.état() ? boîteFinale(filtre) : g.getGraphBbox(filtre);
       if (!box) return;
       const PAD = 40;
       const w = Math.max(80, hote.clientWidth - margins.left - margins.right - 2 * PAD);
@@ -1787,7 +2143,25 @@ function monter2d() {
        image les portera. */
     majÉpingles: () => {},
     rhabiller: () => { g.backgroundColor(TH.fond); },
+    ouverture: () => {
+      setTimeout(() => {
+        if (!vivant) return;
+        g.zoomToFit(0, 46);
+        const zoom = ZOOM_INITIAL_2D / (mouvementRéduit.matches ? 1.3 : 1);
+        g.zoom(Math.min(24, g.zoom() * zoom), 0);
+        commencerExplosion();
+        prêtÀMontrer = true;
+      }, 60);
+    },
+    explosion: commencerExplosion,
+    animationEnCours: () => !!animation.état(),
+    libérerPourInteragir: animation.retirer,
+    réveil: animation.reprendre,
     detruire: () => {
+      vivant = false;
+      zoomAuto.detruire();
+      animation.detruire();
+      hote.style.visibility = "";
       window.removeEventListener("resize", remesurer);
       window.removeEventListener("scroll", remesurer, true);
       toile2d.removeEventListener("pointerdown", debut, true);
@@ -1801,6 +2175,34 @@ function monter2d() {
 
 /* ================================ 3D ================================ */
 function monter3d() {
+  if (!vue && S.noeuds.length) {
+    échelleDisposition3d = 1.8;
+    const centre = { x: 0, y: 0, z: 0 };
+    for (const n of S.noeuds) {
+      centre.x += n.x;
+      centre.y += n.y;
+      centre.z += n.z || 0;
+    }
+    centre.x /= S.noeuds.length; centre.y /= S.noeuds.length; centre.z /= S.noeuds.length;
+    const cellule = (n) => [n.x, n.y, n.z || 0].map((v) => Math.floor(v / 120)).join(",");
+    const densité = new Map();
+    for (const n of S.noeuds) {
+      const clé = cellule(n);
+      densité.set(clé, (densité.get(clé) || 0) + 1);
+    }
+    for (const n of S.noeuds) {
+      let hash = 2166136261;
+      for (let i = 0; i < n.id.length; i++) hash = Math.imul(hash ^ n.id.charCodeAt(i), 16777619);
+      hash >>>= 0;
+      const angle = (hash % 10000) * 2 * Math.PI / 10000;
+      const z = ((hash >>> 14) % 2001) / 1000 - 1;
+      const horizontal = Math.sqrt(1 - z * z);
+      const écart = Math.min(260, 55 + 35 * Math.sqrt(densité.get(cellule(n))));
+      n.x = centre.x + (n.x - centre.x + Math.cos(angle) * horizontal * écart) * échelleDisposition3d * 1.5;
+      n.y = centre.y + (n.y - centre.y + Math.sin(angle) * horizontal * écart) * échelleDisposition3d;
+      n.z = centre.z + ((n.z || 0) - centre.z + z * écart) * échelleDisposition3d * 0.8;
+    }
+  }
   /* ------------------------------------------------------------------
      UN NUAGE À PLAT N'EST PAS UN NUAGE.
 
@@ -1821,6 +2223,42 @@ function monter3d() {
     for (const n of S.noeuds) n.z = (Math.random() - 0.5) * amorce;
   }
   const g = new ForceGraph3D(hote, { controlType: "orbit" });
+  let unitéLigne = null, directionLigne = null, axeLigne = null;
+  g.linkPositionUpdate((objet, position, lien) => {
+    if (objet.type !== "Line") return false;
+    const a = position.start, b = position.end;
+    const distance = Math.hypot(b.x - a.x, (b.y || 0) - (a.y || 0), (b.z || 0) - (a.z || 0));
+    if (lien.courbure || !distance) {
+      if (objet.geometry === unitéLigne) {
+        objet.geometry = unitéLigne.clone();
+        objet.position.set(0, 0, 0);
+        objet.quaternion.identity();
+        objet.scale.set(1, 1, 1);
+      }
+      return false;
+    }
+    if (!unitéLigne) {
+      unitéLigne = objet.geometry.clone();
+      const points = unitéLigne.getAttribute("position");
+      points.array.set([0, 0, 0, 0, 0, 1]);
+      points.needsUpdate = true;
+      unitéLigne.computeBoundingSphere();
+      directionLigne = objet.position.clone();
+      axeLigne = objet.position.clone().set(0, 0, 1);
+    }
+    if (objet.geometry !== unitéLigne) {
+      const précédente = objet.geometry;
+      objet.geometry = unitéLigne;
+      précédente.dispose();
+    }
+    objet.position.set(a.x, a.y || 0, a.z || 0);
+    // Uniform scaling preserves the graph library's line hit-test threshold.
+    objet.scale.set(distance, distance, distance);
+    directionLigne.set(b.x - a.x, (b.y || 0) - (a.y || 0), (b.z || 0) - (a.z || 0))
+      .multiplyScalar(1 / distance);
+    objet.quaternion.setFromUnitVectors(axeLigne, directionLigne);
+    return true;
+  });
   reglagesCommuns(g)
     /* Le rayon d'une sphère vaut la RACINE CUBIQUE de sa valeur : lui
        passer le rayon voulu tel quel donnait des billes de deux pixels. */
@@ -1830,119 +2268,56 @@ function monter3d() {
     .nodeResolution(12)
     .nodeOpacity(1)
     .showNavInfo(false)
+    .onNodeDrag((n) => { animation.retirer(n); donnerDeLEnergie(2500); })
+    .onNodeDragEnd((n) => {
+      if (n && !épinglés.has(n.id) && !animation.retenir(n)) { n.fx = null; n.fy = null; n.fz = null; }
+      donnerDeLEnergie();
+    })
     /* Ici le pointage de la bibliothèque fait l'affaire : il lance un
        rayon dans la scène à l'instant du clic, et non dans une carte
        repeinte toutes les huit dixièmes de seconde comme à plat.
        DR site: a click on a lobe name chooses the lobe, even over a class. */
     .onNodeClick((n, ev) => {
       const lobe = ev && nomDeLobeSous(ev);
+      const propriété = ev && propriétéSous(ev, 3);
       if (lobe) toggleLobe(lobe.group);
+      else if (propriété) montrerPropriété(propriété);
       else montrerFiche(n.id);
     })
     .onBackgroundClick((ev) => {
+      const propriété = ev && propriétéSous(ev);
       const lobe = ev && nomDeLobeSous(ev);
       if (lobe) toggleLobe(lobe.group);
+      else if (propriété) montrerPropriété(propriété);
       else montrerFiche(null);
     })
-    // A relation under the name takes the click too; elsewhere a click on a relation still does nothing
+    // Lobe names take precedence; property links and markers open their details.
     .onLinkClick((l, ev) => {
+      const propriété = (ev && propriétéSous(ev)) || propriétésParId.get(l.propriété);
       const lobe = ev && nomDeLobeSous(ev);
       if (lobe) toggleLobe(lobe.group);
+      else if (propriété && propriétésVisibles) montrerPropriété(propriété);
     })
     .linkOpacity(0.5)
     .graphData({ nodes: S.noeuds, links: liensBruts.map((l) => Object.assign({}, l)) });
   poserLesForces(g, true);
   reposerLesÉpingles();
 
-  // Animate the actual nodes, not a recording or a second layout.
-  let explosion = null;
+  const animation = créerExplosion(g, true);
+  const zoomAuto = créerZoomAutomatique((facteur) => {
+    const cam = g.camera(), controls = g.controls && g.controls();
+    if (!cam || !controls || !controls.target) return;
+    const t = controls.target, p = cam.position;
+    g.cameraPosition({ x: t.x + (p.x - t.x) * facteur, y: t.y + (p.y - t.y) * facteur,
+      z: t.z + (p.z - t.z) * facteur }, { x: t.x, y: t.y, z: t.z }, 0);
+  });
   let afficherAttributs = false;
-  function finirExplosion() {
-    if (!explosion) return;
-    for (const p of explosion.positions.values()) {
-      const n = p.node;
-      n.x = p.x; n.y = p.y; n.z = p.z;
-      n.fx = p.fx; n.fy = p.fy; n.fz = p.fz;
-      n.vx = p.vx; n.vy = p.vy; n.vz = p.vz;
-    }
-    for (const [nom, force] of explosion.forces) g.d3Force(nom, force);
-    explosion = null;
-  }
   function commencerExplosion() {
-    finirExplosion();
     afficherAttributs = true;
-    if (mouvementRéduit.matches || !S.noeuds.length) return;
-    const positions = new Map();
-    let x = 0, y = 0, z = 0;
-    let index = 0;
-    for (const n of S.noeuds) {
-      const i = index++;
-      const azimut = i * 2.399963;
-      const hauteur = 1 - 2 * ((i * 73 % 101) + 0.5) / 101;
-      const horizontal = Math.sqrt(1 - hauteur * hauteur);
-      const p = { node: n, x: n.x, y: n.y, z: n.z || 0, r: n.r,
-        fx: n.fx, fy: n.fy, fz: n.fz, vx: n.vx, vy: n.vy, vz: n.vz,
-        phase: ((i * 37) % 101) / 101,
-        dx: Math.cos(azimut) * horizontal, dy: Math.sin(azimut) * horizontal, dz: hauteur };
-      positions.set(n.id, p);
-      x += p.x; y += p.y; z += p.z;
-    }
-    x /= positions.size; y /= positions.size; z /= positions.size;
-    for (const p of positions.values()) {
-      p.tx = p.x - x; p.ty = p.y - y; p.tz = p.z - z;
-      p.rayon = Math.hypot(p.tx, p.ty, p.tz);
-      if (!p.rayon) continue;
-      p.tx /= p.rayon; p.ty /= p.rayon; p.tz /= p.rayon;
-      const projection = p.dx * p.tx + p.dy * p.ty + p.dz * p.tz;
-      p.dx -= projection * p.tx; p.dy -= projection * p.ty; p.dz -= projection * p.tz;
-      const longueur = Math.hypot(p.dx, p.dy, p.dz);
-      if (longueur > 1e-8) {
-        p.dx /= longueur; p.dy /= longueur; p.dz /= longueur;
-      } else {
-        p.dx = p.dy = p.dz = 0;
-      }
-    }
-    // Coincident nodes make the charge force unnecessarily expensive.
-    const forces = ["charge", "link"].map((nom) => [nom, g.d3Force(nom)]);
-    for (const [nom] of forces) g.d3Force(nom, null);
-    explosion = { positions, forces, x, y, z, elapsed: 0, last: null };
-    for (const p of positions.values()) {
-      const n = p.node;
-      n.x = n.fx = x; n.y = n.fy = y; n.z = n.fz = z;
-      n.vx = n.vy = n.vz = 0;
-    }
+    animation.commencer();
+    if (animation.état() && !choisi && !selectedGroup) zoomAuto.commencer();
   }
-  function avancerExplosion(temps) {
-    if (!explosion) return;
-    if (explosion.last !== null) explosion.elapsed += temps - explosion.last;
-    explosion.last = temps;
-    const t = Math.min(1, explosion.elapsed / 12000);
-    for (const p of explosion.positions.values()) {
-      const n = p.node;
-      const delay = p.phase * 0.12;
-      const u = Math.max(0, Math.min(1, (t - delay) / (1 - delay)));
-      const arrivée = 1 - Math.pow(1 - u, 2);
-      const courbe = 2 * (1 - u);
-      const dx = p.tx + p.dx * courbe, dy = p.ty + p.dy * courbe, dz = p.tz + p.dz * courbe;
-      const longueur = Math.hypot(dx, dy, dz) || 1;
-      const distance = p.rayon * arrivée / longueur;
-      n.x = n.fx = explosion.x + dx * distance;
-      n.y = n.fy = explosion.y + dy * distance;
-      n.z = n.fz = explosion.z + dz * distance;
-    }
-    if (t === 1) finirExplosion();
-  }
-  const positionFinale = (n) => (explosion && explosion.positions.get(n.id)) || n;
-  // A gesture takes precedence over the animation, including dragging or pinning.
-  function interrompreExplosion(ev) {
-    if (ev && ev.target instanceof Element && ev.target.closest("#proprietes")) return;
-    finirExplosion();
-  }
-  document.addEventListener("pointerdown", interrompreExplosion, true);
-  document.addEventListener("keydown", interrompreExplosion, true);
-  document.addEventListener("wheel", interrompreExplosion, true);
-  const adapterMouvement = () => { if (mouvementRéduit.matches) interrompreExplosion(); };
-  mouvementRéduit.addEventListener("change", adapterMouvement);
+  const positionFinale = animation.positionFinale;
 
   /* ------------------------------------------------------------------
      LES BOUTONS DE LA SOURIS, COMME DANS L'APPLICATION.
@@ -2015,7 +2390,8 @@ function monter3d() {
     }
     return m;
   }
-  let habits = 0, habitsPosés = -1;
+  const formesFlèches = new Map();
+  let habits = 0, habitsPosés = -1, flèchesVisibles = false;
   function habiller() {
     const data = g.graphData();
     let manque = false;
@@ -2041,7 +2417,21 @@ function monter3d() {
       if (!o) { manque = true; continue; }
       const visible = propriétésVisibles || !lienDePropriété(l);
       o.visible = visible;
-      if (l.__arrowObj) l.__arrowObj.visible = visible;
+      if (l.__arrowObj) {
+        const flèche = l.__arrowObj;
+        flèche.visible = visible && (flèchesVisibles || (!!choisi && !voiléL(l)));
+        const forme = flèche.geometry;
+        if (forme && forme.type === "ConeGeometry" && forme.parameters) {
+          // The graph creates identical transformed cones separately for every arrow.
+          const clé = JSON.stringify(forme.parameters);
+          const partagée = formesFlèches.get(clé);
+          if (!partagée) formesFlèches.set(clé, forme);
+          else if (forme !== partagée) {
+            flèche.geometry = partagée;
+            forme.dispose();
+          }
+        }
+      }
       if (!o.__propriétéGardée) {
         const rayonOriginal = o.raycast.bind(o);
         o.raycast = (rc, is) => {
@@ -2067,6 +2457,8 @@ function monter3d() {
   toileAttributs.hidden = true;
   couche.appendChild(toileAttributs);
   const dessinAttributs = toileAttributs.getContext("2d");
+  const liensPropriétés = g.graphData().links.filter((l) =>
+    l.genre === "property" && propriétésParId.has(l.propriété));
   const attributsExplosion = [];
   for (const n of S.noeuds) {
     for (let i = 0; i < (n.attributs || []).length; i++) {
@@ -2074,7 +2466,8 @@ function monter3d() {
       const z = 1 - 2 * (((attributsExplosion.length * 73) % 101) + 0.5) / 101;
       const horizontal = Math.sqrt(1 - z * z);
       const distance = (n.r || 4) + 24 + 8 * Math.sqrt(i);
-      attributsExplosion.push({ n, x: Math.cos(angle) * horizontal * distance,
+      attributsExplosion.push({ n, propriété: propriétésParId.get(n.attributs[i][2]),
+        x: Math.cos(angle) * horizontal * distance,
         y: Math.sin(angle) * horizontal * distance, z: z * distance });
     }
   }
@@ -2098,6 +2491,18 @@ function monter3d() {
      recognised in the click handlers of the library (cf. onNodeClick). */
   let lobesÉcrits = [];
   let lobeSurvolé = null;
+  let propriétésÉcrites = [];
+  const propriétéSous = (ev, rayon = 8) => {
+    if (!propriétésVisibles) return null;
+    const cadre = hote.getBoundingClientRect();
+    const x = ev.clientX - cadre.left, y = ev.clientY - cadre.top;
+    let meilleure = null, distance = rayon * rayon;
+    for (const p of propriétésÉcrites) {
+      const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+      if (d < distance) { meilleure = p.propriété; distance = d; }
+    }
+    return meilleure;
+  };
   const nomDeLobeSous = (ev) => {
     const cadre = hote.getBoundingClientRect();
     const x = ev.clientX - cadre.left, y = ev.clientY - cadre.top;
@@ -2139,7 +2544,7 @@ function monter3d() {
   }
   const liensNommés = [];
   for (const l of g.graphData().links) {
-    if (!l.nom) continue;
+    if (!l.rel) continue;
     /* Les extrémités sont encore des IDENTIFIANTS à cet instant : le
        digest qui les remplacera par les objets nœuds est programmé une
        milliseconde plus tard. Une étiquette qui aurait retenu la chaîne
@@ -2213,8 +2618,8 @@ function monter3d() {
           else { x -= (r.c * dz) / 2; z += (r.c * dx) / 2; }
         }
         if (!projeter(cam, l, h, x, y, z, ou) || !dedans()) continue;
-        candidats.push({ kind: "relation", key: r.key, text: r.lien.nom, tier: 4, weight: 1,
-          x: ou.x, y: ou.y, w: textWidth(r.lien.nom, LINK_FONT), h: (S.policeLien || 12) + 3, opacity: opacité() });
+        candidats.push({ kind: "relation", key: r.key, text: r.lien.rel, tier: 2, weight: 12,
+          x: ou.x, y: ou.y, w: textWidth(r.lien.rel, LINK_FONT), h: (S.policeLien || 12) + 3, opacity: opacité() });
       }
     }
     const { placed: écrits, places } = placeLabels(candidats, écritsAvant, zonesOccupées(), budgetDeNoms(), { w: l, h });
@@ -2261,7 +2666,9 @@ function monter3d() {
   }
 
   function dessinerAttributs(cam, l, h) {
-    if (!propriétésVisibles || !afficherAttributs || !attributsExplosion.length) {
+    propriétésÉcrites = [];
+    if (!propriétésVisibles || !afficherAttributs ||
+        (!attributsExplosion.length && !liensPropriétés.length)) {
       toileAttributs.hidden = true;
       return;
     }
@@ -2272,7 +2679,8 @@ function monter3d() {
     }
     dessinAttributs.clearRect(0, 0, l, h);
     const départ = { x: 0, y: 0, d: 1 }, arrivée = { x: 0, y: 0, d: 1 };
-    const écart = explosion ? Math.min(1, explosion.elapsed / 2500) : 1;
+    const étatExplosion = animation.état();
+    const écart = étatExplosion ? Math.min(1, étatExplosion.elapsed / 2500) : 1;
     for (const éteint of [false, true]) {
       dessinAttributs.globalAlpha = éteint ? 0.12 : 0.6;
       dessinAttributs.strokeStyle = TH.encreLien;
@@ -2288,12 +2696,40 @@ function monter3d() {
         dessinAttributs.moveTo(départ.x, départ.y);
         dessinAttributs.lineTo(arrivée.x, arrivée.y);
         points.push([arrivée.x, arrivée.y]);
+        if (!éteint && a.propriété && arrivée.x >= 0 && arrivée.x <= l && arrivée.y >= 0 && arrivée.y <= h) {
+          propriétésÉcrites.push({ x: arrivée.x, y: arrivée.y, propriété: a.propriété });
+        }
       }
       dessinAttributs.stroke();
+      dessinAttributs.fillStyle = TH.second ? "#e5ba58" : "#c58a16";
       dessinAttributs.beginPath();
       for (const p of points) {
         dessinAttributs.moveTo(p[0] + 2.5, p[1]);
         dessinAttributs.arc(p[0], p[1], 2.5, 0, 2 * Math.PI);
+      }
+      dessinAttributs.fill();
+    }
+    const milieu = { x: 0, y: 0, d: 1 };
+    for (const éteint of [false, true]) {
+      dessinAttributs.globalAlpha = éteint ? 0.12 : 0.8;
+      dessinAttributs.fillStyle = TH.second ? "#8ab7ef" : "#3976b9";
+      dessinAttributs.beginPath();
+      for (const lien of liensPropriétés) {
+        const propriété = propriétésParId.get(lien.propriété);
+        const a = lien.source, b = lien.target;
+        if (voiléL(lien) !== éteint ||
+            typeof a.x !== "number" || typeof b.x !== "number") continue;
+        let x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, z = ((a.z || 0) + (b.z || 0)) / 2;
+        if (lien.courbure) {
+          const dx = b.x - a.x, dy = b.y - a.y, dz = (b.z || 0) - (a.z || 0);
+          if (dx || dy) { x += lien.courbure * dy / 2; y -= lien.courbure * dx / 2; }
+          else z += lien.courbure * dx / 2;
+          if (!dx && !dy) x -= lien.courbure * dz / 2;
+        }
+        if (!projeter(cam, l, h, x, y, z, milieu) ||
+            milieu.x < 0 || milieu.x > l || milieu.y < 0 || milieu.y > h) continue;
+        dessinAttributs.rect(milieu.x - 2, milieu.y - 2, 4, 4);
+        if (!éteint) propriétésÉcrites.push({ x: milieu.x, y: milieu.y, propriété });
       }
       dessinAttributs.fill();
     }
@@ -2320,16 +2756,20 @@ function monter3d() {
   function replacer(temps) {
     if (!vivant) return;
     if (endormi) {
-      if (explosion) explosion.last = null;
+      animation.reprendre();
       replacerEnAttente = true;
       return;
     }
-    avancerExplosion(temps);
-    if (habitsPosés !== habits) habiller();
+    zoomAuto.avancer(animation.avancer(temps));
     if (épinglés.size) tenirLesÉpingles();
     const cam = g.camera();
     const l = hote.clientWidth, h = hote.clientHeight;
     if (cam) {
+      const cible = ctrl && ctrl.target;
+      const recul = cible && Math.hypot(cam.position.x - cible.x, cam.position.y - cible.y, cam.position.z - cible.z);
+      const montrerFlèches = !!(recul && reculEnsemble && reculEnsemble / recul >= 1.8);
+      if (montrerFlèches !== flèchesVisibles) { flèchesVisibles = montrerFlèches; habits++; }
+      if (habitsPosés !== habits) habiller();
       cam.updateMatrixWorld();
       const fov = ((cam.fov || 50) * Math.PI) / 180;
       const pxParUnite = h / (2 * Math.tan(fov / 2));
@@ -2523,12 +2963,14 @@ function monter3d() {
     ouverture: () => {
       setTimeout(() => {
         if (!vivant) return;
+        const distance = DISTANCE_INITIALE_3D * (mouvementRéduit.matches ? 1.3 : 1);
         commencerExplosion();
-        cadrer(0, 0.8);
+        cadrer(0, distance);
       }, 60);
-      setTimeout(() => { if (vivant) cadrer(0, 0.8); }, 400);
     },
     explosion: commencerExplosion,
+    animationEnCours: () => !!animation.état(),
+    libérerPourInteragir: animation.retirer,
     // DR site: the names and the rings follow the graph again when it wakes up
     réveil: () => {
       if (!replacerEnAttente) return;
@@ -2537,11 +2979,8 @@ function monter3d() {
     },
     detruire: () => {
       vivant = false;
-      finirExplosion();
-      document.removeEventListener("pointerdown", interrompreExplosion, true);
-      document.removeEventListener("keydown", interrompreExplosion, true);
-      document.removeEventListener("wheel", interrompreExplosion, true);
-      mouvementRéduit.removeEventListener("change", adapterMouvement);
+      zoomAuto.detruire();
+      animation.detruire();
       couche.innerHTML = "";
       hote.removeEventListener("pointerdown", noterBouton, true);
       hote.removeEventListener("pointermove", survolerLesLobes);
@@ -2621,26 +3060,16 @@ function ouvrirLaVue(m) {
        is framed again once it has settled, unless something else was chosen. */
     if (m === "2d") {
       setTimeout(() => {
-        if (selectedGroup === groupe && !choisi && modeCourant === "2d") frameGroup(800);
+        if (selectedGroup === groupe && !choisi && modeCourant === "2d" &&
+            !(vue && vue.animationEnCours && vue.animationEnCours())) frameGroup(800);
       }, 2200);
     }
-  } else if (m === "2d") {
-    /* DR site: and so is the whole graph, which grows as it settles: it is
-       framed again then, unless the view has been moved in the meantime. */
-    const vueOuverte = vue;
-    let vueDeDépart = null;
-    setTimeout(() => { vueDeDépart = { k: vueOuverte.g.zoom(), ...vueOuverte.g.centerAt() }; }, 50);
-    setTimeout(() => {
-      if (vue !== vueOuverte || !vueDeDépart || selectedGroup || choisi) return;
-      const c = vue.g.centerAt();
-      if (vue.g.zoom() === vueDeDépart.k && c.x === vueDeDépart.x && c.y === vueDeDépart.y) vue.cadrer();
-    }, 2200);
   }
   for (const b of document.querySelectorAll("#vues button")) {
     b.classList.toggle("actif", b.dataset.v === m);
   }
-  boutonExplosion.hidden = m !== "3d" || mouvementRéduit.matches;
-  document.getElementById("proprietes").hidden = m !== "3d";
+  boutonExplosion.hidden = mouvementRéduit.matches;
+  document.getElementById("proprietes").hidden = false;
   const aideDuMode = dire(m === "3d" ? "help3d" : "help2d");
   document.getElementById("aide").textContent = aideDuMode;
   // DR site: the same, over the graph, until the first gesture (cf. oublierLAstuce)
@@ -2675,7 +3104,7 @@ boutonPropriétés.addEventListener("click", () => {
 });
 boutonExplosion.addEventListener("click", () => { if (vue && vue.explosion) vue.explosion(); });
 mouvementRéduit.addEventListener("change", () => {
-  boutonExplosion.hidden = modeCourant !== "3d" || mouvementRéduit.matches;
+  boutonExplosion.hidden = mouvementRéduit.matches;
 });
 const ro = new ResizeObserver(() => {
   if (!vue) return;
@@ -2734,7 +3163,8 @@ function réveiller() {
 }
 setInterval(() => {
   const maintenant = performance.now();
-  if (sommeil.inactif || maintenant - dernierGeste < SOMMEIL_MS || maintenant < energieJusqua) return;
+  if (sommeil.inactif || maintenant - dernierGeste < SOMMEIL_MS || maintenant < energieJusqua ||
+      (vue && vue.animationEnCours && vue.animationEnCours())) return;
   sommeil.inactif = true;
   appliquerLeSommeil();
 }, 1000);

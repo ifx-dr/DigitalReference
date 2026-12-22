@@ -273,9 +273,9 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
 /* The name of a lobe, over its classes from afar: a click on it chooses
    the lobe (the gestures go through it to the graph, cf. explore.js) */
 #noms .nom.nom-lobe {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 23px; padding: 0 8px;
-  font-size: 14px; font-weight: 700;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 19px; padding: 0 6px;
+  font-size: 11.5px; font-weight: 600;
 }
 #noms .nom-lobe .pastille { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; }
 #noms .nom-lobe.survol { text-decoration: underline; }

@@ -48,8 +48,26 @@ test("maps hierarchy, multi-domain properties, attributes and restrictions witho
   const hierarchy = scene.liens.filter((l) => l.genre === "subclass");
   assert.equal(hierarchy.length, 1);
   assert.equal(hierarchy[0].target, "https://example.test/B");
-  assert.deepEqual(scene.noeuds.find((n) => n.id.endsWith("/A")).attributs, [["size", "integer"]]);
+  assert.deepEqual(scene.noeuds.find((n) => n.id.endsWith("/A")).attributs,
+    [["size", "integer", "https://example.test/size"]]);
   assert(scene.noeuds.every((n) => Number.isFinite(n.x) && Number.isFinite(n.y) && Number.isFinite(n.z)));
+});
+
+test("retains properties without graph endpoints and preserves union expressions in their details", () => {
+  const scene = build(prefixes + `
+    ex:A a owl:Class. ex:B a owl:Class.
+    ex:uses a owl:ObjectProperty; rdfs:domain [owl:unionOf (ex:A ex:B)];
+      rdfs:range ex:B; owl:inverseOf ex:usedBy; rdfs:subPropertyOf ex:related.
+    ex:standalone a owl:DatatypeProperty.
+  `, seed, context.N3.Parser);
+  const uses = scene.propriétés.find((p) => p.id.endsWith("/uses"));
+  assert.deepEqual(uses.domaines, ["(A or B)"]);
+  assert.deepEqual(uses.portées, ["B"]);
+  assert.deepEqual(uses.inverses, ["usedBy"]);
+  assert.deepEqual(uses.parents, ["related"]);
+  const standalone = scene.propriétés.find((p) => p.id.endsWith("/standalone"));
+  assert.equal(standalone.genre, "Datatype property");
+  assert.deepEqual(standalone.domaines, []);
 });
 
 test("rejects malformed or class-free Turtle rather than displaying old data", () => {
