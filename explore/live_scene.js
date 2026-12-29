@@ -160,11 +160,38 @@
       }, placement(id), commentaire ? { commentaire } : {});
     });
     const parId = new Map(noeuds.map((n) => [n.id, n]));
+    const QUANTIFICATEURS = [["someValuesFrom", "some"], ["allValuesFrom", "only"], ["hasValue", "value"]];
+    const CARDINALITÉS = [["cardinality", "exactly"], ["qualifiedCardinality", "exactly"],
+      ["minCardinality", "min"], ["minQualifiedCardinality", "min"],
+      ["maxCardinality", "max"], ["maxQualifiedCardinality", "max"]];
+    // Several facets may sit on one restriction: they are written one after the other
+    function restriction(term, vus) {
+      const surPropriété = valeurs(term, OWL + "onProperty")[0];
+      if (!surPropriété) return "";
+      const nom = surPropriété.termType === "NamedNode" ? label(surPropriété.value) : "inverse property";
+      const facettes = [];
+      for (const [predicate, mot] of QUANTIFICATEURS) {
+        for (const t of valeurs(term, OWL + predicate)) facettes.push(nom + " " + mot + " " + expression(t, vus));
+      }
+      const cible = valeurs(term, OWL + "onClass")[0] || valeurs(term, OWL + "onDataRange")[0];
+      for (const [predicate, mot] of CARDINALITÉS) {
+        for (const t of valeurs(term, OWL + predicate)) {
+          facettes.push(nom + " " + mot + " " + t.value + (cible ? " " + expression(cible, vus) : ""));
+        }
+      }
+      return facettes.join(" and ");
+    }
     function expression(term, vus = new Set()) {
       if (term.termType === "NamedNode") return label(term.value);
+      if (term.termType === "Literal") return term.value;
       if (term.termType !== "BlankNode" || vus.has(key(term))) return "Anonymous OWL expression";
       vus.add(key(term));
-      for (const [predicate, séparateur] of [[OWL + "unionOf", " or "], [OWL + "intersectionOf", " and "]]) {
+      const complément = valeurs(term, OWL + "complementOf")[0];
+      if (complément) return "not " + expression(complément, vus);
+      const surPropriété = restriction(term, vus);
+      if (surPropriété) return surPropriété;
+      for (const [predicate, séparateur] of [[OWL + "unionOf", " or "], [OWL + "intersectionOf", " and "],
+        [OWL + "oneOf", ", "]]) {
         const tête = valeurs(term, predicate)[0];
         if (!tête) continue;
         const éléments = [];
@@ -179,18 +206,86 @@
       }
       return "Anonymous OWL expression";
     }
+    /* What the cards list beside the relations: other names, notes, sources…
+       Whatever is said of the subject and not shown elsewhere is kept, so that a
+       new annotation of the ontology appears without a change here. */
+    const NOMS = [SKOS + "prefLabel", RDFS + "label", SKOS + "altLabel", SKOS + "hiddenLabel"];
+    const DÉFINITIONS = new Set([SKOS + "definition", RDFS + "comment",
+      "http://purl.org/dc/terms/description", "http://purl.org/dc/elements/1.1/description"]);
+    // "editorialNote", which has no label in the ontology, reads "Editorial note"
+    const nomDAnnotation = (id) => {
+      const nom = label(id);
+      const mots = nom === local(id) && /^[a-z]+(?:[A-Z][a-z]+)+$/.test(nom)
+        ? nom.replace(/([A-Z])/g, (lettre) => " " + lettre.toLowerCase()) : nom;
+      return mots.charAt(0).toUpperCase() + mots.slice(1);
+    };
+    const avecLangue = (t) => t.value + (t.language && t.language !== "en" ? " (" + t.language + ")" : "");
+    function compléments(id, nom, définition) {
+      const synonymes = new Set(), infos = [];
+      for (const predicate of NOMS) {
+        for (const t of valeurs(named(id), predicate)) if (t.value !== nom) synonymes.add(avecLangue(t));
+      }
+      for (const [predicate, termes] of index.get(key(named(id))) || []) {
+        if (NOMS.includes(predicate) || predicate.startsWith(RDF) ||
+            (predicate.startsWith(OWL) && predicate !== OWL + "versionInfo") ||
+            (predicate.startsWith(RDFS) && !/(comment|seeAlso|isDefinedBy)$/.test(predicate))) continue;
+        for (const t of termes) {
+          if (t.termType === "BlankNode" || (DÉFINITIONS.has(predicate) && t.value === définition)) continue;
+          infos.push([nomDAnnotation(predicate), t.termType === "NamedNode" && !/^https?:/.test(t.value) ? local(t.value) : avecLangue(t)]);
+        }
+      }
+      const obsolète = valeurs(named(id), OWL + "deprecated").some((t) => /^(true|1)$/.test(t.value));
+      return Object.assign({}, synonymes.size ? { synonymes: [...synonymes] } : {},
+        infos.length ? { infos } : {}, obsolète ? { obsolète } : {});
+    }
+    for (const n of noeuds) {
+      Object.assign(n, compléments(n.id, n.label, n.commentaire));
+      const axiomes = [];
+      for (const [predicate, titre] of [["subClassOf", "Subclass of"], ["equivalentClass", "Equivalent to"],
+        ["disjointWith", "Disjoint with"], ["disjointUnionOf", "Disjoint union of"], ["oneOf", "One of"],
+        ["unionOf", "Union of"], ["intersectionOf", "Intersection of"], ["complementOf", "Complement of"]]) {
+        for (const t of valeurs(named(n.id), (predicate === "subClassOf" ? RDFS : OWL) + predicate)) {
+          if (t.termType !== "BlankNode") continue;
+          const texte = valeurs(t, RDF + "first").length ? liste(t).map((e) => expression(e)).join(", ") : expression(t);
+          const propriété = valeurs(t, OWL + "onProperty")[0];
+          axiomes.push([titre, texte, propriété && propriété.termType === "NamedNode" ? propriété.value : null]);
+        }
+      }
+      if (axiomes.length) n.axiomes = axiomes;
+    }
+    function liste(tête) {
+      const éléments = [], vus = new Set();
+      for (let t = tête; t && t.value !== RDF + "nil" && !vus.has(key(t)); t = valeurs(t, RDF + "rest")[0]) {
+        vus.add(key(t));
+        éléments.push(...valeurs(t, RDF + "first"));
+      }
+      return éléments;
+    }
+    const TRAITS = [["FunctionalProperty", "Functional"], ["InverseFunctionalProperty", "Inverse functional"],
+      ["TransitiveProperty", "Transitive"], ["SymmetricProperty", "Symmetric"], ["AsymmetricProperty", "Asymmetric"],
+      ["ReflexiveProperty", "Reflexive"], ["IrreflexiveProperty", "Irreflexive"]];
     const propriétés = [];
     for (const [ids, genre] of [[propriétésObjet, "Object property"], [propriétésDonnées, "Datatype property"]]) {
       for (const id of ids) {
         const sujet = named(id);
-        propriétés.push({
+        const deType = new Set(valeurs(sujet, RDF + "type").map((t) => t.value));
+        const commentaire = littéral(sujet, [SKOS + "definition", RDFS + "comment"]);
+        const désignés = (predicate) => valeurs(sujet, predicate)
+          .map((t) => (t.termType === "NamedNode" ? t.value : null));
+        propriétés.push(Object.assign({
           id, label: label(id), genre,
+          traits: TRAITS.filter(([type]) => deType.has(OWL + type)).map(([, nom]) => nom),
+          // The IRI of each value written below, or null for an expression: the card opens it
+          ids: { domaines: désignés(RDFS + "domain"), portées: désignés(RDFS + "range"),
+            inverses: désignés(OWL + "inverseOf"), parents: désignés(RDFS + "subPropertyOf"),
+            équivalentes: désignés(OWL + "equivalentProperty") },
+          équivalentes: valeurs(sujet, OWL + "equivalentProperty").map((t) => expression(t)),
           domaines: valeurs(sujet, RDFS + "domain").map((t) => expression(t)),
           portées: valeurs(sujet, RDFS + "range").map((t) => expression(t)),
           inverses: valeurs(sujet, OWL + "inverseOf").map((t) => expression(t)),
           parents: valeurs(sujet, RDFS + "subPropertyOf").map((t) => expression(t)),
-          commentaire: littéral(sujet, [SKOS + "definition", RDFS + "comment"]),
-        });
+          commentaire,
+        }, compléments(id, label(id), commentaire)));
       }
     }
     const styles = new Map();
@@ -227,6 +322,14 @@
         }
       }
     }
+    for (const q of quads) {
+      if (q.predicate.value !== OWL + "members") continue;
+      if (!valeurs(q.subject, RDF + "type").some((t) => t.value === OWL + "AllDisjointClasses")) continue;
+      const disjointes = liste(q.object).filter((t) => t.termType === "NamedNode").map((t) => t.value);
+      disjointes.forEach((a, i) => {
+        for (const b of disjointes.slice(i + 1)) ajouter(a, b, "disjoint", "disjointWith");
+      });
+    }
     for (const id of propriétésObjet) {
       const sujet = named(id);
       const domaines = valeurs(sujet, RDFS + "domain").flatMap((t) => membres(t));
@@ -247,17 +350,34 @@
         n.attributs.push([label(id), portée, id]);
       }
     }
+    // An individual may also be declared as a class: it is then both
+    const individusNommés = types(OWL + "NamedIndividual"), individus = new Set();
     for (const q of quads) {
       if (q.predicate.value !== RDF + "type" || q.subject.termType !== "NamedNode" ||
           q.object.termType !== "NamedNode" || !parId.has(q.object.value) ||
-          classes.has(q.subject.value) || propriétésObjet.has(q.subject.value) ||
-          propriétésDonnées.has(q.subject.value)) continue;
+          (classes.has(q.subject.value) && !individusNommés.has(q.subject.value)) ||
+          propriétésObjet.has(q.subject.value) || propriétésDonnées.has(q.subject.value)) continue;
       const n = parId.get(q.object.value);
       n.instances = (n.instances || 0) + 1;
+      if (!n.individus) n.individus = [];
+      n.individus.push([label(q.subject.value), q.subject.value]);
+      individus.add(q.subject.value);
     }
     const ontologie = [...types(OWL + "Ontology")][0];
     const version = ontologie ? littéral(named(ontologie), [OWL + "versionInfo"]) : "";
-    return Object.assign({}, modèle, { noeuds, liens, propriétés, version });
+    const sansClasse = [...individusNommés].filter((id) => !individus.has(id)).map((id) => [label(id), id]);
+    const àPropos = ontologie ? {
+      iri: ontologie,
+      titre: littéral(named(ontologie), ["http://purl.org/dc/terms/title", "http://purl.org/dc/elements/1.1/title", RDFS + "label"]),
+      description: littéral(named(ontologie), ["http://purl.org/dc/terms/description",
+        "http://purl.org/dc/elements/1.1/description", RDFS + "comment"]),
+      infos: [...(index.get(key(named(ontologie))) || [])]
+        .filter(([predicate]) => predicate !== RDF + "type" && !/(title|description|comment|label|versionInfo)$/.test(predicate))
+        .flatMap(([predicate, termes]) => termes.filter((t) => t.termType !== "BlankNode")
+          .map((t) => [nomDAnnotation(predicate), avecLangue(t)])),
+    } : null;
+    return Object.assign({}, modèle, { noeuds, liens, propriétés, version, àPropos, sansClasse,
+      nbIndividus: individus.size + sansClasse.length });
   }
 
   root.DR_LIVE_SCENE = construireScene;

@@ -70,6 +70,30 @@ test("retains properties without graph endpoints and preserves union expressions
   assert.deepEqual(standalone.domaines, []);
 });
 
+test("keeps cardinalities, characteristics, synonyms, individuals and pairwise disjointness", () => {
+  const scene = build(prefixes + `
+    @prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+    ex:A a owl:Class; skos:prefLabel "A"@en; skos:altLabel "Alpha"@en, "Alfa"@es; skos:editorialNote "To review";
+      rdfs:subClassOf [a owl:Restriction; owl:onProperty ex:uses; owl:minQualifiedCardinality 2; owl:onClass ex:B];
+      owl:equivalentClass [owl:complementOf ex:B].
+    ex:B a owl:Class. ex:C a owl:Class.
+    ex:uses a owl:ObjectProperty, owl:FunctionalProperty; rdfs:range ex:B, [owl:unionOf (ex:A ex:B)].
+    [] a owl:AllDisjointClasses; owl:members (ex:A ex:B ex:C).
+    ex:one a owl:NamedIndividual, ex:B. ex:C a owl:NamedIndividual, ex:B. ex:loose a owl:NamedIndividual.
+  `, seed, context.N3.Parser);
+  const a = scene.noeuds.find((n) => n.id.endsWith("/A")), b = scene.noeuds.find((n) => n.id.endsWith("/B"));
+  assert.deepEqual(a.synonymes, ["Alpha", "Alfa (es)"]);
+  assert.deepEqual(a.infos, [["Editorial note", "To review"]]);
+  assert.deepEqual(a.axiomes, [["Subclass of", "uses min 2 B", "https://example.test/uses"],
+    ["Equivalent to", "not B", null]]);
+  assert.equal(scene.liens.filter((l) => l.genre === "disjoint").length, 3);
+  assert.deepEqual(b.individus.map(([nom]) => nom), ["one", "C"]);
+  assert.deepEqual(scene.sansClasse.map(([nom]) => nom), ["loose"]);
+  assert.equal(scene.nbIndividus, 3);
+  assert.deepEqual(scene.propriétés[0].traits, ["Functional"]);
+  assert.deepEqual(scene.propriétés[0].ids.portées, ["https://example.test/B", null]);
+});
+
 test("rejects malformed or class-free Turtle rather than displaying old data", () => {
   assert.throws(() => build("not Turtle {{{", seed, context.N3.Parser));
   assert.throws(() => build(prefixes + "ex:A rdfs:label \"Only a label\".", seed, context.N3.Parser),

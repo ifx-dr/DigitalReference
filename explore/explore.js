@@ -147,7 +147,27 @@ const OPACITE_VOILE = 0.14;
 let selectedGroup = null;
 /* DR site: whether the right panel shows the chosen lobe or module (and not a class). */
 let groupCardShown = false;
+/* DR site: the classes the text being searched matches, lit up in the graph
+   as one types; and the classes a property links (cf. montrerPropriété). */
+let trouvés = null;
+const boutsParPropriété = new Map();
+for (const l of liensBruts) {
+  if (!l.propriété) continue;
+  if (!boutsParPropriété.has(l.propriété)) boutsParPropriété.set(l.propriété, new Set());
+  boutsParPropriété.get(l.propriété).add(l.source).add(l.target);
+}
+for (const n of S.noeuds) {
+  for (const a of n.attributs || []) {
+    if (!boutsParPropriété.has(a[2])) boutsParPropriété.set(a[2], new Set());
+    boutsParPropriété.get(a[2]).add(n.id);
+  }
+}
+const boutsChoisis = () => (propriétéChoisie && boutsParPropriété.get(propriétéChoisie.id)) || null;
+const choixEnCours = () => !!(choisi || selectedGroup || trouvés || boutsChoisis());
 function voiléN(id) {
+  if (trouvés) return !trouvés.has(id);
+  const bouts = boutsChoisis();
+  if (bouts) return !bouts.has(id);
   if (!choisi) return selectedGroup ? !selectedGroup.members.has(id) : false;
   if (id === choisi) return false;
   const v = voisinage.get(choisi);
@@ -156,10 +176,42 @@ function voiléN(id) {
 function voiléL(l) {
   const a = typeof l.source === "object" ? l.source.id : l.source;
   const b = typeof l.target === "object" ? l.target.id : l.target;
+  if (trouvés) return !(trouvés.has(a) && trouvés.has(b));
+  if (boutsChoisis()) return l.propriété !== propriétéChoisie.id;
   if (!choisi) return selectedGroup ? !(selectedGroup.members.has(a) && selectedGroup.members.has(b)) : false;
   return a !== choisi && b !== choisi;
 }
-let propriétésVisibles = true;
+
+/* ==================================================================
+   DR site: WHAT IS SHOWN.
+
+   Each kind of relation can be hidden (the rows of the legend), as well
+   as the classes with few relations (the slider under it). A hidden class
+   keeps its place in the layout, so that nothing jumps when it comes
+   back; and what is chosen or searched is always shown. The answer is
+   written on the classes (__caché) whenever a filter or the choice
+   changes, since it is read for every relation at every image. ======== */
+const naturesMasquées = new Set();
+const NATURES_DE_PROPRIÉTÉ = ["property", "restriction", "induced", "attribut"];
+let relationsMin = 0;
+const nbRelations = new Map(S.noeuds.map((n) => [n.id, (n.attributs || []).length]));
+for (const l of liensBruts) {
+  nbRelations.set(l.source, (nbRelations.get(l.source) || 0) + 1);
+  if (l.target !== l.source) nbRelations.set(l.target, (nbRelations.get(l.target) || 0) + 1);
+}
+let nbMontrées = S.noeuds.length;
+function majCachés() {
+  const enVue = choixEnCours();
+  nbMontrées = 0;
+  for (const n of S.noeuds) {
+    n.__caché = nbRelations.get(n.id) < relationsMin && !(enVue && !voiléN(n.id));
+    if (!n.__caché) nbMontrées++;
+  }
+}
+const lienCaché = (l) => naturesMasquées.has(l.genre) || !!(l.source.__caché || l.target.__caché);
+const attributsMontrés = () => !naturesMasquées.has("attribut");
+// The marker of a property is lit with its class, or alone when that property is chosen
+const voiléAttribut = (a) => (boutsChoisis() ? !a.propriété || a.propriété.id !== propriétéChoisie.id : voiléN(a.n.id));
 const lienDePropriété = (l) => l.genre === "property" || l.genre === "restriction" || l.genre === "induced";
 
 /* ==================================================================
@@ -343,14 +395,63 @@ function ajouterDéfinition(texte) {
   corps.appendChild(plus);
 }
 
+// DR site: a section of a card with a list of texts, the first ones shown and the rest one click away
+const PLAFOND_LISTE = 12;
+function ajouterSection(titre, éléments) {
+  if (!éléments.length) return;
+  corps.appendChild(bloc("h4", null, titre));
+  const boîte = bloc("div", "liste");
+  boîte.append(...éléments.slice(0, PLAFOND_LISTE));
+  corps.appendChild(boîte);
+  if (éléments.length <= PLAFOND_LISTE) return;
+  const plus = bloc("button", "plus", "Show all " + éléments.length.toLocaleString(M.lang));
+  plus.type = "button";
+  plus.addEventListener("click", () => { boîte.append(...éléments.slice(PLAFOND_LISTE)); plus.remove(); });
+  corps.appendChild(plus);
+}
+// A value of the ontology: a link when it is a web address, plain text otherwise
+function valeurDe(texte) {
+  if (!/^https?:\/\/\S+$/.test(texte)) return document.createTextNode(texte);
+  const a = bloc("a", "en-savoir", texte);
+  a.href = texte;
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
+}
+function lignesDInfos(infos) {
+  return infos.map(([titre, texte]) => {
+    const p = bloc("p", "info");
+    p.appendChild(bloc("b", null, titre + ": "));
+    p.appendChild(valeurDe(texte));
+    return p;
+  });
+}
+// A name that opens the class or the property it designates, or plain text
+function nomOuvrable(texte, id) {
+  const cible = id && (parId.get(id) || propriétésParId.get(id));
+  if (!cible) return bloc("div", "valeur", texte);
+  const b = bloc("button", "voisine", texte);
+  b.type = "button";
+  b.addEventListener("click", () => {
+    if (parId.has(id)) { montrerFiche(id); viserChoisi(); }
+    else montrerPropriété(cible, true);
+  });
+  return b;
+}
+function ajouterSynonymes(x) {
+  if (x.synonymes) corps.appendChild(bloc("p", "synonymes", "Also called " + x.synonymes.join(", ")));
+}
+
 function rhabillerTout() {
+  majCachés();
   if (vue && vue.rhabiller) vue.rhabiller();
 }
 
 function montrerFiche(id) {
-  propriétéChoisie = null;
   const n = id ? parId.get(id) : null;
   if (n && id !== choisi) noterLePas();
+  propriétéChoisie = null;
+  trouvés = null;
   choisi = n ? id : null;
   rhabillerTout();
   if (!n) {
@@ -388,6 +489,7 @@ function montrerFiche(id) {
     c.title = n.id; // l'identifiant entier, au survol
     corps.appendChild(c);
   }
+  ajouterSynonymes(n);
   if (n.module || (n.lobes && n.lobes.length)) {
     const rang = bloc("div", "badges");
     /* DR site: the module and the lobes are buttons that choose them. */
@@ -410,8 +512,9 @@ function montrerFiche(id) {
      panneau de l'application porte dans ses données et qui changent la
      lecture d'une classe — une classe importée n'est pas du projet, une
      classe à trois cents individus n'est pas une idée abstraite. */
-  if (n.provenance || n.instances) {
+  if (n.provenance || n.instances || n.obsolète) {
     const rang2 = bloc("div", "badges");
+    if (n.obsolète) rang2.appendChild(bloc("span", "badge", "Deprecated"));
     if (n.provenance) rang2.appendChild(bloc("span", "badge", dire("importedFrom", { source: n.provenance })));
     if (n.instances) rang2.appendChild(bloc("span", "badge", direN("instances", n.instances)));
     corps.appendChild(rang2);
@@ -429,7 +532,7 @@ function montrerFiche(id) {
       if (propriété) {
         const bouton = bloc("button", "lien-classe", a[0]);
         bouton.type = "button";
-        bouton.addEventListener("click", () => montrerPropriété(propriété));
+        bouton.addEventListener("click", () => montrerPropriété(propriété, true));
         nom.appendChild(bouton);
       } else nom.textContent = a[0];
       tr.appendChild(nom);
@@ -464,6 +567,25 @@ function montrerFiche(id) {
     }
     for (const v of liste.slice(0, PLAFOND_VOISINES)) corps.appendChild(ligneVoisine(v, façon));
   }
+  // DR site: what the lines of the graph cannot say: cardinalities, unions, enumerations…
+  ajouterSection("Class expressions", (n.axiomes || []).map(([titre, texte, propriété]) => {
+    const p = bloc("p", "info");
+    p.appendChild(bloc("b", null, titre + ": "));
+    const cible = propriété && propriétésParId.get(propriété);
+    if (cible) {
+      const b = bloc("button", "lien-classe", texte);
+      b.type = "button";
+      b.addEventListener("click", () => montrerPropriété(cible, true));
+      p.appendChild(b);
+    } else p.appendChild(document.createTextNode(texte));
+    return p;
+  }));
+  ajouterSection(direN("instances", (n.individus || []).length), (n.individus || []).map(([nom, iri]) => {
+    const d = bloc("div", "valeur", nom);
+    d.title = iri;
+    return d;
+  }));
+  ajouterSection("Notes", lignesDInfos(n.infos || []));
   /* Ce que la page NE porte PAS. Une classe peut tenir tout un pan de
      l'ontologie et paraître isolée ici, faute d'avoir épinglé ses
      voisines : le dire coûte une ligne et évite le contresens. */
@@ -486,25 +608,192 @@ function montrerFiche(id) {
   écrireLAdresse();
 }
 
-function montrerPropriété(propriété) {
-  montrerFiche(null);
+/* DR site: a property is chosen as a class is: the classes it links stay lit,
+   and the address names it. Asked for from a card or the search, it is also framed. */
+const sousPropriétés = new Map();
+for (const p of propriétésParId.values()) {
+  for (const parent of p.ids.parents) {
+    if (!sousPropriétés.has(parent)) sousPropriétés.set(parent, []);
+    sousPropriétés.get(parent).push(p);
+  }
+}
+function montrerPropriété(propriété, cadrer) {
+  if (propriété !== propriétéChoisie) noterLePas();
+  choisi = null;
+  trouvés = null;
   propriétéChoisie = propriété;
   groupCardShown = false;
+  rhabillerTout();
   corps.textContent = "";
+  const retour = boutonRetour();
+  if (retour) corps.appendChild(retour);
   corps.appendChild(bloc("h2", null, propriété.label));
   corps.appendChild(bloc("div", "curie", propriété.id));
-  corps.appendChild(bloc("p", "badge", propriété.genre));
-  if (propriété.commentaire) ajouterDéfinition(propriété.commentaire);
-  for (const [titre, valeurs] of [
-    ["Domain", propriété.domaines], ["Range", propriété.portées],
-    ["Inverse of", propriété.inverses], ["Subproperty of", propriété.parents],
-  ]) {
-    if (!valeurs.length) continue;
-    corps.appendChild(bloc("h4", null, titre));
-    for (const valeur of valeurs) corps.appendChild(bloc("div", null, valeur));
+  ajouterSynonymes(propriété);
+  const rang = bloc("div", "badges");
+  for (const texte of [propriété.genre, ...propriété.traits, ...(propriété.obsolète ? ["Deprecated"] : [])]) {
+    rang.appendChild(bloc("span", "badge", texte));
   }
+  corps.appendChild(rang);
+  if (propriété.commentaire) ajouterDéfinition(propriété.commentaire);
+  if (!boutsParPropriété.has(propriété.id)) {
+    corps.appendChild(bloc("p", "coupe", "Not drawn in the graph: the ontology does not say which classes it links."));
+  }
+  for (const [titre, champ] of [["Domain", "domaines"], ["Range", "portées"], ["Inverse of", "inverses"],
+    ["Subproperty of", "parents"], ["Equivalent to", "équivalentes"]]) {
+    ajouterSection(titre, propriété[champ].map((texte, i) => nomOuvrable(texte, propriété.ids[champ][i])));
+  }
+  ajouterSection("Subproperties", (sousPropriétés.get(propriété.id) || []).map((p) => nomOuvrable(p.label, p.id)));
+  const usages = [];
+  for (const n of S.noeuds) {
+    for (const [, texte, id] of n.axiomes || []) if (id === propriété.id) usages.push(nomOuvrable(n.label + ": " + texte, n.id));
+  }
+  ajouterSection("Used in class expressions", usages);
+  ajouterSection("Notes", lignesDInfos(propriété.infos || []));
   panneau.hidden = false;
   panneau.scrollTop = 0;
+  écrireLAdresse();
+  const bouts = boutsChoisis();
+  if (cadrer && bouts && vue) vue.frameNodes((n) => bouts.has(n.id), 700, freeMargins());
+}
+
+/* DR site: the card of the ontology itself: what it is, what it holds, and
+   what can be taken away from it. */
+function montrerOntologie() {
+  choisi = null;
+  propriétéChoisie = null;
+  groupCardShown = false;
+  if (selectedGroup) { selectedGroup = null; renderGroupList(); }
+  rhabillerTout();
+  écrireLAdresse();
+  const o = S.àPropos || { iri: "", infos: [] };
+  corps.textContent = "";
+  corps.appendChild(bloc("h2", null, o.titre || "Digital Reference"));
+  if (o.iri) {
+    const c = bloc("div", "curie");
+    c.appendChild(valeurDe(o.iri));
+    corps.appendChild(c);
+  }
+  const rang = bloc("div", "badges");
+  if (S.version) rang.appendChild(bloc("span", "badge", "Version " + S.version));
+  corps.appendChild(rang);
+  if (o.description) ajouterDéfinition(o.description);
+  corps.appendChild(bloc("h4", null, "Statistics"));
+  const table = bloc("table", "attrs");
+  const propriétés = [...propriétésParId.values()];
+  const compter = (genre) => liensBruts.filter((l) => l.genre === genre).length;
+  for (const [nom, nombre] of [
+    ["Classes", S.noeuds.length],
+    ["Object properties", propriétés.filter((p) => p.genre === "Object property").length],
+    ["Datatype properties", propriétés.filter((p) => p.genre === "Datatype property").length],
+    ["Individuals", S.nbIndividus || 0],
+    ["Relations drawn", liensBruts.length],
+    ["— hierarchy", compter("subclass")],
+    ["— object properties", compter("property")],
+    ["— restrictions", compter("restriction")],
+    ["— equivalences", compter("equivalent")],
+    ["— disjointness", compter("disjoint")],
+  ]) {
+    const tr = document.createElement("tr");
+    tr.appendChild(bloc("td", null, nom));
+    tr.appendChild(bloc("td", "portee", nombre.toLocaleString(M.lang)));
+    table.appendChild(tr);
+  }
+  corps.appendChild(table);
+  corps.appendChild(bloc("h4", null, "Download"));
+  const actions = bloc("div", "fiche-actions exports");
+  if (S.source) {
+    const ttl = bloc("a", "epingler", "Ontology (TTL)");
+    ttl.href = S.source;
+    ttl.target = "_blank";
+    ttl.rel = "noopener";
+    actions.appendChild(ttl);
+  }
+  for (const [texte, action] of [["This view (PNG)", exporterEnPng], ["This view (SVG)", exporterEnSvg],
+    ["Graph data (JSON)", exporterEnJson], ["Copy link", copierLeLien]]) {
+    const b = bloc("button", "epingler", texte);
+    b.type = "button";
+    b.addEventListener("click", () => action(b));
+    actions.appendChild(b);
+  }
+  corps.appendChild(actions);
+  ajouterSection("About", lignesDInfos(o.infos));
+  const àPart = propriétés.filter((p) => !boutsParPropriété.has(p.id)).sort((a, b) => a.label.localeCompare(b.label));
+  ajouterSection("Properties not drawn (" + àPart.length + "): no class at one end", àPart.map((p) => nomOuvrable(p.label, p.id)));
+  ajouterSection("Individuals without a class (" + (S.sansClasse || []).length + ")", (S.sansClasse || []).map(([nom, iri]) => {
+    const d = bloc("div", "valeur", nom);
+    d.title = iri;
+    return d;
+  }));
+  panneau.hidden = false;
+  panneau.scrollTop = 0;
+}
+document.getElementById("compte").addEventListener("click", montrerOntologie);
+
+/* ---- DR site: taking the view away ---- */
+function télécharger(contenu, type, suffixe) {
+  const a = document.createElement("a");
+  const url = URL.createObjectURL(contenu instanceof Blob ? contenu : new Blob([contenu], { type }));
+  a.href = url;
+  a.download = "digital-reference-" + (S.version || "graph") + suffixe;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function exporterEnPng() {
+  if (vue) vue.image().toBlob((image) => { if (image) télécharger(image, "image/png", ".png"); });
+}
+function exporterEnJson() {
+  const nombre = (v) => Math.round(v * 10) / 10;
+  télécharger(JSON.stringify({
+    ontology: S.àPropos, version: S.version, source: S.source,
+    classes: S.noeuds.map((n) => ({ iri: n.id, label: n.label, module: n.module, lobes: n.lobes, definition: n.commentaire,
+      synonyms: n.synonymes, expressions: n.axiomes && n.axiomes.map(([titre, texte]) => titre + ": " + texte),
+      individuals: n.individus && n.individus.map(([nom, iri]) => ({ iri, label: nom })), x: nombre(n.x), y: nombre(n.y), z: nombre(n.z || 0) })),
+    relations: liensBruts.map((l) => ({ source: l.source, target: l.target, type: l.genre, label: l.rel, property: l.propriété })),
+    properties: [...propriétésParId.values()].map((p) => ({ iri: p.id, label: p.label, type: p.genre, characteristics: p.traits,
+      domain: p.domaines, range: p.portées, inverseOf: p.inverses, subPropertyOf: p.parents, definition: p.commentaire })),
+  }, null, 1), "application/json", ".json");
+}
+// What is on the screen, as lines, discs and words that a drawing program can edit
+function exporterEnSvg() {
+  if (!vue) return;
+  const l = hote.clientWidth, h = hote.clientHeight;
+  const xml = (t) => String(t).replace(/[<>&"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+  const places = new Map();
+  for (const n of S.noeuds) {
+    const p = n.__caché ? null : vue.versÉcran(n);
+    if (p) places.set(n.id, p);
+  }
+  const dehors = (p) => p.x + p.r < 0 || p.y + p.r < 0 || p.x - p.r > l || p.y - p.r > h;
+  const morceaux = ['<svg xmlns="http://www.w3.org/2000/svg" width="' + l + '" height="' + h + '" viewBox="0 0 ' + l + " " + h +
+    '" font-family="Segoe UI, sans-serif"><rect width="100%" height="100%" fill="' + TH.fond + '"/>'];
+  for (const lien of liensBruts) {
+    const a = places.get(lien.source), b = places.get(lien.target);
+    if (!a || !b || naturesMasquées.has(lien.genre) || (dehors(a) && dehors(b))) continue;
+    morceaux.push('<line x1="' + a.x.toFixed(1) + '" y1="' + a.y.toFixed(1) + '" x2="' + b.x.toFixed(1) + '" y2="' + b.y.toFixed(1) +
+      '" stroke="' + couleurL(lien) + '" stroke-opacity="' + (voiléL(lien) ? 0.1 : 0.6) + '"' +
+      (lien.tirets ? ' stroke-dasharray="' + lien.tirets.join(" ") + '"' : "") + "><title>" + xml(lien.rel) + "</title></line>");
+  }
+  for (const n of S.noeuds) {
+    const p = places.get(n.id);
+    if (!p || dehors(p)) continue;
+    morceaux.push('<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + p.r.toFixed(1) + '" fill="' + couleurN(n) +
+      '" fill-opacity="' + (voiléN(n.id) ? OPACITE_VOILE : 1) + '"><title>' + xml(n.label) + "</title></circle>");
+  }
+  for (const c of vue.noms()) {
+    morceaux.push('<text x="' + c.x.toFixed(1) + '" y="' + c.y.toFixed(1) + '" text-anchor="middle" dominant-baseline="central" font-size="' +
+      (c.kind === "lobe" ? LOBE_FONT_SIZE : 12) + '"' + (c.kind === "lobe" ? ' font-weight="bold"' : "") + ' fill="' + TH.encre +
+      '" stroke="' + TH.fond + '" stroke-width="3" paint-order="stroke">' + xml(c.kind === "lobe" ? c.group.name : c.text) + "</text>");
+  }
+  morceaux.push("</svg>");
+  télécharger(morceaux.join("\n"), "image/svg+xml", ".svg");
+}
+function copierLeLien(bouton) {
+  let adresse = location.href;
+  try { adresse = window.parent.location.href; } catch (erreur) { /* the page around is another site's */ }
+  const dit = (texte) => { bouton.textContent = texte; setTimeout(() => { bouton.textContent = "Copy link"; }, 1600); };
+  if (!navigator.clipboard) { dit("Not available"); return; }
+  navigator.clipboard.writeText(adresse).then(() => dit("Copied"), () => dit("Not available"));
 }
 
 function écrireÉtatÉpingle(bouton, id) {
@@ -538,17 +827,14 @@ function viserChoisi() {
 /* DR site: the cross and Escape close the class first, then the lobe or
    module. Escape in the search field only empties the field. */
 function fermerLaFiche() {
-  if (propriétéChoisie) {
-    propriétéChoisie = null;
-    if (selectedGroup) showGroupCard();
-    else panneau.hidden = true;
-  } else if (choisi) montrerFiche(null);
+  if (choisi || propriétéChoisie) montrerFiche(null);
   else if (selectedGroup) selectGroup(null);
+  else panneau.hidden = true;
 }
 document.getElementById("fiche-x").addEventListener("click", fermerLaFiche);
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape" || (ev.target.closest && ev.target.closest("#recherche"))) return;
-  if (propriétéChoisie || choisi || selectedGroup) fermerLaFiche();
+  if (!panneau.hidden) fermerLaFiche();
 });
 // DR site: + and − zoom, / goes to the search field, as long as one is not typing
 document.addEventListener("keydown", (ev) => {
@@ -658,6 +944,7 @@ function groupBadge(type, name) {
 function selectGroup(group) {
   if (group && (group !== selectedGroup || choisi)) noterLePas();
   selectedGroup = group || null;
+  if (group) trouvés = null;
   choisi = null;
   propriétéChoisie = null;
   groupCardShown = false;
@@ -851,6 +1138,8 @@ document.addEventListener("pointerup", (ev) => {
    choice is made here. ============================================== */
 // A class is named once its radius times the zoom reaches this (zoom 1: the whole graph in view)
 const CLASS_NAME_SIZE = 18;
+// Fewer classes than this left by the filters are named at any zoom, as far as there is room
+const PEU_DE_CLASSES = 200;
 // The lobe names fade out between these zooms, as the class names take over
 const LOBE_NAMES_FADE = [1.3, 2];
 const FONT_FAMILY = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -888,6 +1177,8 @@ const toggleLobe = (group) => selectGroup(group === selectedGroup ? null : group
 
 // With a class or a group chosen, only the lobes concerned keep their name
 function lobeNamed(group) {
+  // The names of what is searched, of a property's ends or of the few classes left say more
+  if (trouvés || boutsChoisis() || nbMontrées <= PEU_DE_CLASSES) return false;
   if (choisi) {
     const n = parId.get(choisi);
     return !!n && (n.lobes || []).includes(group.name);
@@ -901,7 +1192,7 @@ let survolé = null;
 // 0: the chosen class and the one under the pointer, always named; 2: the classes a choice lights up; 3: the others, once big enough
 function classTier(n) {
   if (n.id === choisi || n.id === survolé) return 0;
-  return choisi || selectedGroup ? 2 : 3;
+  return choixEnCours() ? 2 : 3;
 }
 
 /* The core of each lobe: the classes near the densest spot of those it
@@ -931,7 +1222,7 @@ function currentLobeCores(en3d) {
     const own = [];
     for (const id of group.members) {
       const n = parId.get(id);
-      if (typeof n.x === "number" && n.lobes[0] === group.name) own.push(n);
+      if (typeof n.x === "number" && !n.__caché && n.lobes[0] === group.name) own.push(n);
     }
     if (!own.length) continue;
     let densest = own[0], most = -1;
@@ -961,6 +1252,17 @@ function currentLobeCores(en3d) {
    say more than a wall of them. */
 const LABEL_CELL = 64;
 const LABEL_ROOM_X = 9, LABEL_ROOM_Y = 5;
+/* DR site: from this zoom on, the properties whose line is long enough on the
+   screen are named too (tier 4), after the classes and with a budget of their own. */
+const PROPERTY_NAMES_ZOOM = 2.2;
+const budgetDePropriétés = () => Math.round(Math.max(4, Math.min(26, (hote.clientWidth * hote.clientHeight) / 45000)) * rampe(avancement, 0.6, 1));
+const RELATION_PAD = 5, RELATION_HEIGHT = 17;
+const relationWidth = (texte) => textWidth(texte, LINK_FONT) + 2 * RELATION_PAD;
+const largeurs = new Map();
+function largeurDeRelation(texte) {
+  if (!largeurs.has(texte)) largeurs.set(texte, relationWidth(texte));
+  return largeurs.get(texte);
+}
 function placeLabels(candidates, previous, obstacles, budget, area) {
   const importance = (c) => c.weight * (previous.has(c.key) ? 1.5 : 1);
   candidates.sort((a, b) => a.tier - b.tier || importance(b) - importance(a));
@@ -977,9 +1279,9 @@ function placeLabels(candidates, previous, obstacles, budget, area) {
   for (const o of obstacles || []) remember(o);
   const placed = [];
   const places = new Map();
-  let counted = 0;
+  let counted = 0, propertiesLeft = budgetDePropriétés();
   for (const c of candidates) {
-    if (c.tier >= 2 && budget !== undefined && counted >= budget) continue;
+    if (c.tier === 4 ? propertiesLeft <= 0 : c.tier >= 2 && budget !== undefined && counted >= budget) continue;
     const offsets = c.offsets || [[0, 0]];
     const order = offsets.map((offset, i) => i);
     const before = previous.get(c.key);
@@ -1008,7 +1310,8 @@ function placeLabels(candidates, previous, obstacles, budget, area) {
       c.y = y;
       places.set(c.key, i);
       placed.push(c);
-      if (c.tier >= 2) counted++;
+      if (c.tier === 4) propertiesLeft--;
+      else if (c.tier >= 2) counted++;
       break;
     }
   }
@@ -1040,7 +1343,7 @@ function zonesOccupées() {
 // How many names of classes at once: about one for 36,000 square pixels of graph, a few more for a choice
 function budgetDeNoms() {
   const parAire = Math.round((hote.clientWidth * hote.clientHeight) / 36000);
-  return Math.round(Math.max(6, Math.min(30, parAire)) * (choisi || selectedGroup ? 1.4 : 1));
+  return Math.round(Math.max(6, Math.min(30, parAire)) * (choixEnCours() ? 1.4 : rampe(avancement, 0.3, 0.9)));
 }
 
 /* ==================================================================
@@ -1065,13 +1368,26 @@ function budgetDeNoms() {
    déjà arrivé une fois dans ce projet. */
 const sansAccents = (t) =>
   String(t || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-const repliés = S.noeuds.map((n) => ({
-  n: n,
-  cle: sansAccents(n.label) + " " + sansAccents(n.curie),
-}));
-const propriétésRepliées = [...propriétésParId.values()].map((p) => ({
-  p, cle: sansAccents(p.label) + " " + sansAccents(p.id),
-}));
+/* DR site: a class or a property is found by its name, by its other names
+   (synonyms, abbreviations, names in other languages) and, failing that, by
+   its definition; several words may come in any order. */
+const replier = (x, genre) => ({
+  x, genre, nom: sansAccents(x.label), court: sansAccents(x.curie || x.id),
+  autres: (x.synonymes || []).map((t) => [sansAccents(t), t]), définition: sansAccents(x.commentaire),
+});
+const repliés = [...S.noeuds.map((n) => replier(n, "classe")), ...[...propriétésParId.values()].map((p) => replier(p, "propriété"))];
+// How well an entry answers: 0 the best, -1 not at all; by its other name if that is what matched
+function répondre(r, q, mots) {
+  if (r.nom.startsWith(q)) return [0];
+  const i = r.nom.indexOf(q);
+  if (i > 0 && r.nom[i - 1] === " ") return [1];
+  const autre = r.autres.find(([replié]) => replié.includes(q));
+  if (autre) return [2, autre[1]];
+  if (i > 0 || r.court.includes(q)) return [3];
+  if (mots.length > 1 && mots.every((m) => r.nom.includes(m))) return [3];
+  if (q.length >= 4 && r.définition.includes(q)) return [4, "in the definition"];
+  return [-1];
+}
 const PLAFOND_RESULTATS = 14;
 // DR site: the lobes and the modules are found too, before the classes
 const groupesRepliés = [...groupsByType.lobe.values(), ...groupsByType.module.values()]
@@ -1081,32 +1397,42 @@ const PLAFOND_GROUPES = 3;
 const champ = document.getElementById("q");
 const listeRes = document.getElementById("resultats");
 
+let alluméA = "";
+function allumerLesTrouvés(réponses) {
+  const ids = réponses.map((a) => a.r.x.id);
+  const clé = ids.join(" ");
+  if (clé === alluméA && !!trouvés === ids.length > 0) return;
+  alluméA = clé;
+  trouvés = ids.length ? new Set(ids) : null;
+  rhabillerTout();
+  réveiller();
+}
 function chercher(texte) {
   const q = sansAccents(texte).trim();
   listeRes.textContent = "";
-  if (!q) { listeRes.hidden = true; return; }
+  if (!q) { listeRes.hidden = true; allumerLesTrouvés([]); return; }
   const groupes = groupesRepliés
     .filter((r) => r.cle.startsWith(q) || r.cle.includes(" " + q))
     .slice(0, PLAFOND_GROUPES)
     .map((r) => r.g);
-  /* Ce qui COMMENCE par ce qu'on tape d'abord : en tapant « test », on
-     veut « TestContact » avant « ParameterTest992 ». */
-  const debut = [], dedans = [];
+  const mots = q.split(/\s+/);
+  const réponses = [];
   for (const r of repliés) {
-    const i = r.cle.indexOf(q);
-    if (i < 0) continue;
-    (i === 0 || r.cle[i - 1] === " " ? debut : dedans).push(r.n);
-    if (debut.length >= PLAFOND_RESULTATS) break;
+    const [rang, pourquoi] = répondre(r, q, mots);
+    if (rang >= 0) réponses.push({ r, rang, pourquoi });
   }
-  const propriétés = propriétésRepliées.filter((r) => r.cle.includes(q))
-    .sort((a, b) => Number(!a.cle.startsWith(q)) - Number(!b.cle.startsWith(q)))
-    .slice(0, 5).map((r) => r.p);
-  const trouvés = debut.concat(dedans).slice(0, PLAFOND_RESULTATS - groupes.length - propriétés.length);
-  if (!trouvés.length && !groupes.length && !propriétés.length) {
+  réponses.sort((a, b) => a.rang - b.rang || a.r.nom.length - b.r.nom.length || a.r.nom.localeCompare(b.r.nom));
+  const classes = réponses.filter((a) => a.r.genre === "classe"), propriétés = réponses.filter((a) => a.r.genre === "propriété");
+  allumerLesTrouvés(q.length < 2 ? [] : classes.filter((a) => a.rang < 4));
+  if (!réponses.length && !groupes.length) {
     listeRes.appendChild(bloc("li", "rien", dire("noMatch")));
     listeRes.hidden = false;
     return;
   }
+  const placesLibres = PLAFOND_RESULTATS - groupes.length;
+  const propriétésListées = propriétés.slice(0, Math.max(5, placesLibres - classes.length));
+  const listées = [...classes.slice(0, Math.max(0, placesLibres - propriétésListées.length)), ...propriétésListées]
+    .sort((a, b) => a.rang - b.rang);
   for (const g of groupes) {
     const li = document.createElement("li");
     const b = bloc("button", "r-groupe");
@@ -1120,26 +1446,31 @@ function chercher(texte) {
     li.appendChild(b);
     listeRes.appendChild(li);
   }
-  for (const n of trouvés) {
+  for (const { r, pourquoi } of listées) {
     const li = document.createElement("li");
     const b = bloc("button", null);
     b.type = "button";
-    b.appendChild(bloc("span", "r-label", n.label));
-    if (n.curie) {
-      b.appendChild(bloc("span", "r-curie", n.curie));
-      b.title = n.curie;
-    }
-    b.addEventListener("click", () => { ouvrirDepuisLaRecherche(n.id); });
+    b.appendChild(bloc("span", "r-label", r.x.label));
+    b.appendChild(bloc("span", "r-curie", pourquoi || (r.genre !== "classe" ? r.x.genre : /^https?:/.test(r.x.curie) ? r.x.module : r.x.curie)));
+    b.title = r.x.curie || r.x.id;
+    b.addEventListener("click", () => {
+      if (r.genre === "classe") ouvrirDepuisLaRecherche(r.x.id);
+      else { montrerPropriété(r.x, true); fermerLaRecherche(); }
+    });
     li.appendChild(b);
     listeRes.appendChild(li);
   }
-  for (const propriété of propriétés) {
+  // Every class found is lit up in the graph; the last row brings them all into view
+  const nb = classes.filter((a) => a.rang < 4).length;
+  if (q.length >= 2 && nb > 1) {
     const li = document.createElement("li");
-    const b = bloc("button", null);
+    const b = bloc("button", "r-tous", "Show all " + direN("classes", nb) + " in the graph");
     b.type = "button";
-    b.appendChild(bloc("span", "r-label", propriété.label));
-    b.appendChild(bloc("span", "r-curie", propriété.genre));
-    b.addEventListener("click", () => { montrerPropriété(propriété); fermerLaRecherche(); });
+    b.addEventListener("click", () => {
+      const ids = trouvés;
+      fermerLaRecherche();
+      if (ids && vue) vue.frameNodes((n) => ids.has(n.id), 700, freeMargins());
+    });
     li.appendChild(b);
     listeRes.appendChild(li);
   }
@@ -1159,6 +1490,7 @@ function ouvrirDepuisLaRecherche(id) {
 }
 
 champ.addEventListener("input", () => chercher(champ.value));
+champ.addEventListener("focus", () => { if (champ.value) chercher(champ.value); });
 champ.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") { champ.value = ""; chercher(""); champ.blur(); }
   else if (ev.key === "Enter") {
@@ -1196,58 +1528,107 @@ document.addEventListener("pointerdown", (ev) => {
    à l'export), et se replie : sur un schéma qu'on connaît, elle n'a
    besoin d'être lue qu'une fois. ==================================== */
 const boiteLegende = document.getElementById("legende");
-const corpsLegende = document.getElementById("legende-corps");
+const platLegende = document.getElementById("legende-corps");
+const corpsLegende = document.getElementById("legende-lignes");
 const teteLegende = document.getElementById("legende-tete");
 const SVGNS = "http://www.w3.org/2000/svg";
 
+/* DR site: each line of the legend shows or hides its kind of relation, with
+   the number of them; the kinds this ontology does not have are left out. */
+const NATURES = [["subclass", "Hierarchy"], ["property", "Object properties"], ["attribut", "Datatype properties"],
+  ["restriction", "Restrictions (∃ / ∀)"], ["equivalent", "Equivalences"], ["disjoint", "Disjointness"], ["induced", "Induced by data"]];
+const nbParNature = new Map([["attribut", S.noeuds.reduce((nb, n) => nb + (n.attributs || []).length, 0)]]);
+for (const l of liensBruts) nbParNature.set(l.genre, (nbParNature.get(l.genre) || 0) + 1);
+const COULEUR_ATTRIBUT = () => (TH.second ? "#e5ba58" : "#c58a16");
+const COULEUR_MARQUE = () => (TH.second ? "#8ab7ef" : "#3976b9");
 function ecrireLaLegende() {
-  if (!S.legende || !S.legende.length) { boiteLegende.hidden = true; return; }
   corpsLegende.textContent = "";
-  for (const e of S.legende) {
-    const ligne = bloc("div", "ligne");
-    /* Le trait est DESSINÉ, pointillé compris : une pastille de couleur
-       ne dirait pas la moitié de ce qui distingue deux natures. */
+  const forme = (svg, nom, attributs) => {
+    const el = document.createElementNS(SVGNS, nom);
+    for (const [cle, valeur] of Object.entries(attributs)) el.setAttribute(cle, valeur);
+    svg.appendChild(el);
+  };
+  for (const [genre, nom] of NATURES) {
+    if (!nbParNature.get(genre)) continue;
+    const b = bloc("button", "ligne");
+    b.type = "button";
+    b.dataset.genre = genre;
+    b.setAttribute("aria-pressed", String(!naturesMasquées.has(genre)));
+    b.title = (naturesMasquées.has(genre) ? "Show: " : "Hide: ") + nom;
     const svg = document.createElementNS(SVGNS, "svg");
     svg.setAttribute("viewBox", "0 0 26 8");
     svg.setAttribute("width", "26");
     svg.setAttribute("height", "8");
-    const trait = document.createElementNS(SVGNS, "line");
-    trait.setAttribute("x1", "1"); trait.setAttribute("y1", "4");
-    trait.setAttribute("x2", "25"); trait.setAttribute("y2", "4");
-    trait.setAttribute("stroke", TH.second && e.couleur2 ? e.couleur2 : e.couleur);
-    trait.setAttribute("stroke-width", "2");
-    if (e.tirets && e.tirets.length) trait.setAttribute("stroke-dasharray", e.tirets.join(" "));
-    svg.appendChild(trait);
-    ligne.appendChild(svg);
-    ligne.appendChild(bloc("span", null, e.nom));
-    corpsLegende.appendChild(ligne);
+    const exemple = genre === "attribut" ? { couleur: TH.encreLien } : S.liens.find((l) => l.genre === genre);
+    forme(svg, "line", { x1: 1, y1: 4, x2: 25, y2: 4, "stroke-width": genre === "attribut" ? 1 : 2,
+      stroke: genre === "attribut" ? TH.encreLien : couleurL(exemple),
+      ...(exemple.tirets && exemple.tirets.length ? { "stroke-dasharray": exemple.tirets.join(" ") } : {}) });
+    if (genre === "property") forme(svg, "rect", { x: 10, y: 1, width: 6, height: 6, fill: COULEUR_MARQUE() });
+    if (genre === "attribut") forme(svg, "circle", { cx: 22, cy: 4, r: 3, fill: COULEUR_ATTRIBUT() });
+    b.appendChild(svg);
+    b.appendChild(bloc("span", "l-nom", nom));
+    b.appendChild(bloc("span", "g-nb", nbParNature.get(genre).toLocaleString(M.lang)));
+    b.addEventListener("click", () => {
+      if (!naturesMasquées.delete(genre)) naturesMasquées.add(genre);
+      filtrer();
+      corpsLegende.querySelector('[data-genre="' + genre + '"]').focus();
+    });
+    corpsLegende.appendChild(b);
   }
-  const ligne = bloc("div", "ligne");
-  const svg = document.createElementNS(SVGNS, "svg");
-  svg.setAttribute("viewBox", "0 0 26 8");
-  svg.setAttribute("width", "26");
-  svg.setAttribute("height", "8");
-  const carré = document.createElementNS(SVGNS, "rect");
-  carré.setAttribute("x", "5"); carré.setAttribute("y", "1");
-  carré.setAttribute("width", "6"); carré.setAttribute("height", "6");
-  carré.setAttribute("fill", TH.second ? "#8ab7ef" : "#3976b9");
-  svg.appendChild(carré);
-  const rond = document.createElementNS(SVGNS, "circle");
-  rond.setAttribute("cx", "18"); rond.setAttribute("cy", "4"); rond.setAttribute("r", "3");
-  rond.setAttribute("fill", TH.second ? "#e5ba58" : "#c58a16");
-  svg.appendChild(rond);
-  ligne.appendChild(svg);
-  ligne.appendChild(bloc("span", null, "Object / datatype markers"));
-  corpsLegende.appendChild(ligne);
-  teteLegende.title = "In 3D, arrowheads appear when zoomed in or when a class is selected.";
   boiteLegende.hidden = false;
 }
+/* The slider under the legend leaves out the classes with fewer relations than
+   it says (WebVOWL's "degree of collapsing"); at its end some thirty remain. */
+const curseur = document.getElementById("relations-min");
+const ditCurseur = document.getElementById("relations-min-dit");
+curseur.max = String([...nbRelations.values()].sort((a, b) => b - a)[Math.min(29, nbRelations.size - 1)] || 0);
+function écrireLesFiltres() {
+  const masqué = relationsMin > 0;
+  ditCurseur.textContent = masqué
+    ? "With " + relationsMin + "+ relations: " + nbMontrées.toLocaleString(M.lang) + " of " + direN("classes", S.noeuds.length)
+    : "All " + direN("classes", S.noeuds.length);
+  curseur.value = String(relationsMin);
+  document.getElementById("filtres-zero").hidden = !masqué && !naturesMasquées.size;
+  const actives = NATURES_DE_PROPRIÉTÉ.some((genre) => nbParNature.get(genre) && !naturesMasquées.has(genre));
+  boutonPropriétés.setAttribute("aria-pressed", String(actives));
+  boutonPropriétés.textContent = "Properties: " + (actives ? "on" : "off");
+}
+function filtrer() {
+  lobeCoresTime = -Infinity;
+  rhabillerTout();
+  ecrireLaLegende();
+  écrireLesFiltres();
+  réveiller();
+}
+curseur.addEventListener("input", () => {
+  relationsMin = Number(curseur.value);
+  lobeCoresTime = -Infinity;
+  rhabillerTout();
+  écrireLesFiltres();
+  réveiller();
+});
+document.getElementById("filtres-zero").addEventListener("click", () => {
+  naturesMasquées.clear();
+  relationsMin = 0;
+  filtrer();
+});
+const boutonPropriétés = document.getElementById("proprietes");
+boutonPropriétés.addEventListener("click", () => {
+  const cacher = boutonPropriétés.getAttribute("aria-pressed") === "true";
+  for (const genre of NATURES_DE_PROPRIÉTÉ) {
+    if (cacher) naturesMasquées.add(genre); else naturesMasquées.delete(genre);
+  }
+  filtrer();
+});
 teteLegende.addEventListener("click", () => {
-  const onFerme = !corpsLegende.hidden;
-  corpsLegende.hidden = onFerme;
+  const onFerme = !platLegende.hidden;
+  platLegende.hidden = onFerme;
+  teteLegende.setAttribute("aria-expanded", String(!onFerme));
   teteLegende.querySelector(".fleche").textContent = onFerme ? "▸" : "▾";
 });
+majCachés();
 ecrireLaLegende();
+écrireLesFiltres();
 // DR site: on a phone or in a short window the legend starts folded, the graph and the list need the room.
 if (window.matchMedia("(max-width: 640px), (max-height: 560px)").matches) teteLegende.click();
 
@@ -1336,12 +1717,33 @@ const PLANCHER = 0.05;
 const donnerDeLEnergie = (ms) => { energieJusqua = Math.max(energieJusqua, performance.now() + (ms || 3000)); };
 const plancher = () => (performance.now() < energieJusqua ? PLANCHER : 0);
 
+/* DR site: PAUSE. The classes stop where they are, and one dragged stays where it
+   is dropped; moving around, choosing and searching go on as usual. */
+let enPause = false;
+const boutonPause = document.getElementById("pause");
+function mettreEnPause(pause) {
+  enPause = pause;
+  boutonPause.setAttribute("aria-pressed", String(pause));
+  boutonPause.title = pause ? "Resume the movement" : "Pause the movement";
+  boutonPause.setAttribute("aria-label", boutonPause.title);
+  réveiller();
+}
+function forcePause() {
+  const f = function () {
+    if (!enPause) return;
+    for (const n of f._n || []) { n.vx = 0; n.vy = 0; if (n.vz) n.vz = 0; }
+  };
+  f.initialize = (ns) => { f._n = ns; };
+  return f;
+}
+
 /* ---- L'oscillation propre à chaque nœud : zéro en moyenne, donc
         aucune dérive d'ensemble. C'est ce qui fait qu'un graphe posé a
         l'air vivant plutôt qu'imprimé. ---- */
 function forceRespiration(en3d) {
   const AMP = en3d ? 0.035 : 0.03;
   const f = function () {
+    if (enPause) return;
     const t = performance.now() / 1000;
     for (const n of f._n || []) {
       if (n.fx != null) continue;
@@ -1396,6 +1798,7 @@ function forceEcartement() {
    répulsion seule suffit à tenir un grand graphe écarté, et c'est ce que
    fait déjà l'application sur les vues les plus peuplées. */
 const PLAFOND_ECARTEMENT = 420;
+const FORCE_NÉGLIGEABLE = 0.005;
 let échelleDisposition3d = 1;
 
 function poserLesForces(g, en3d) {
@@ -1419,119 +1822,224 @@ function poserLesForces(g, en3d) {
   for (const nom of ["charge", "link"]) {
     const f = g.d3Force(nom);
     if (typeof f !== "function") continue;
-    const enveloppe = (alpha) => f(Math.max(alpha, plancher()));
+    /* DR site: once the graph has settled these forces move nothing any more, but
+       comparing all the classes took most of the time of an image: they rest until
+       a gesture gives energy again (cf. donnerDeLEnergie). */
+    const enveloppe = (alpha) => {
+      const force = Math.max(alpha, plancher());
+      if (!enPause && force > FORCE_NÉGLIGEABLE) f(force);
+    };
     Object.setPrototypeOf(enveloppe, f);
     if (f.initialize) enveloppe.initialize = (...a) => f.initialize(...a);
     g.d3Force(nom, enveloppe);
   }
   if (!en3d && S.noeuds.length <= PLAFOND_ECARTEMENT) g.d3Force("ecart", forceEcartement());
   g.d3Force("respiration", forceRespiration(en3d));
+  g.d3Force("pause", forcePause());
 }
 
+/* ==================================================================
+   DR site: THE EXPLOSION.
+
+   All the classes burst out of one point and fly to their places, live, from
+   the ontology just loaded. One rule: a class only ever goes outwards. With
+   springs, as in WebVOWL, the bubbles overshoot and come back, thirty times
+   each: it bounces, and does not look like it expands. Here each class has a
+   distance to the centre that never decreases; it leaves in a direction of its
+   own, turns towards its place on the way, and is pushed by its neighbours, but
+   never backwards.
+
+   The positions are worked out thirty times a second whatever the machine, and
+   the images drawn in between: it lasts as long everywhere and costs half as
+   much. ============================================================= */
+const EXPLOSION_MS = 11000, PAS_MS = 1000 / 30;
+// How far the explosion is, for the names, which come little by little (1: over)
+let avancement = 1;
+const rampe = (t, début, fin) => {
+  const u = Math.max(0, Math.min(1, (t - début) / (fin - début)));
+  return u * u * (3 - 2 * u);
+};
+// The bubbles are small in flight, which lets the lines be seen, and grow as they settle
+const grosseur = () => (avancement >= 1 ? 1 : 0.3 + 0.7 * rampe(avancement, 0.1, 0.9));
 function créerExplosion(g, en3d) {
   let état = null;
+  const poser = (n, x, y, z) => {
+    n.x = n.fx = x; n.y = n.fy = y;
+    if (en3d) n.z = n.fz = z;
+  };
   function finir() {
     if (!état) return;
-    for (const p of état.positions.values()) {
+    for (const p of état.corps) {
       const n = p.node;
-      n.x = p.x; n.y = p.y;
-      n.fx = p.fx; n.fy = p.fy;
-      n.vx = 0; n.vy = 0;
-      if (en3d) { n.z = p.z; n.fz = p.fz; n.vz = 0; }
-    }
-    for (const { node } of état.retenus.values()) {
-      if (épinglés.has(node.id)) continue;
-      node.fx = null; node.fy = null;
-      node.vx = 0; node.vy = 0;
-      if (en3d) { node.fz = null; node.vz = 0; }
-    }
-    for (const [nom, force] of état.forces) g.d3Force(nom, force);
-    état = null;
-  }
-  function commencer() {
-    finir();
-    if (mouvementRéduit.matches || !S.noeuds.length) return;
-    const positions = new Map();
-    let x = 0, y = 0, z = 0, index = 0;
-    for (const n of S.noeuds) {
-      const i = index++, azimut = i * 2.399963;
-      const hauteur = 1 - 2 * ((i * 73 % 101) + 0.5) / 101;
-      const horizontal = en3d ? Math.sqrt(1 - hauteur * hauteur) : 1;
-      const p = { node: n, x: n.x, y: n.y, z: n.z || 0, r: n.r,
-        fx: n.fx, fy: n.fy, fz: n.fz,
-        phase: ((i * 37) % 101) / 101,
-        dx: Math.cos(azimut) * horizontal, dy: Math.sin(azimut) * horizontal,
-        dz: en3d ? hauteur : 0 };
-      positions.set(n.id, p);
-      x += p.x; y += p.y; z += en3d ? p.z : 0;
-    }
-    x /= positions.size; y /= positions.size; z /= positions.size;
-    for (const p of positions.values()) {
-      p.tx = p.x - x; p.ty = p.y - y; p.tz = en3d ? p.z - z : 0;
-      p.rayon = Math.hypot(p.tx, p.ty, p.tz);
-      if (!p.rayon) continue;
-      p.tx /= p.rayon; p.ty /= p.rayon; p.tz /= p.rayon;
-      const projection = p.dx * p.tx + p.dy * p.ty + p.dz * p.tz;
-      p.dx -= projection * p.tx; p.dy -= projection * p.ty; p.dz -= projection * p.tz;
-      const longueur = Math.hypot(p.dx, p.dy, p.dz);
-      if (longueur > 1e-8) {
-        p.dx /= longueur; p.dy /= longueur; p.dz /= longueur;
-      } else {
-        p.dx = p.dy = p.dz = 0;
+      n.vx = n.vy = 0;
+      if (en3d) n.vz = 0;
+      if (p.main === "libre") {
+        n.x = p.x; n.y = p.y; n.fx = p.fx; n.fy = p.fy;
+        if (en3d) { n.z = p.z; n.fz = p.fz; }
+      } else if (p.main === "posé" && !épinglés.has(n.id)) {
+        n.fx = null; n.fy = null;
+        if (en3d) n.fz = null;
       }
     }
-    // Avoid force and collision work while the nodes share their starting point.
+    état.rendrePortée();
+    for (const [nom, force] of état.forces) g.d3Force(nom, force);
+    état = null;
+    avancement = 1;
+  }
+  function commencer(demandée) {
+    finir();
+    if ((mouvementRéduit.matches && !demandée) || !S.noeuds.length) return;
+    const corps = [], positions = new Map();
+    let x = 0, y = 0, z = 0;
+    for (const n of S.noeuds) {
+      const p = { node: n, x: n.x, y: n.y, z: en3d ? n.z || 0 : 0, r: n.r, fx: n.fx, fy: n.fy, fz: n.fz, main: "libre" };
+      corps.push(p);
+      positions.set(n.id, p);
+      x += p.x; y += p.y; z += p.z;
+    }
+    x /= corps.length; y /= corps.length; z /= corps.length;
+    const rayons = corps.map((p) => Math.hypot(p.x - x, p.y - y, p.z - z)).sort((a, b) => a - b);
+    const étendue = rayons[Math.floor(rayons.length * 0.9)] || 1;
+    const rangs = new Map();
+    corps.forEach((p, i) => {
+      const lobe = (p.node.lobes || [])[0] || "";
+      if (!rangs.has(lobe)) rangs.set(lobe, (rangs.size * 0.618) % 1);
+      const hasard = (sel) => { const v = Math.sin((i + 1) * sel) * 43758.5453; return v - Math.floor(v); };
+      // Its place, seen from the centre: a direction and a distance
+      p.rayon = Math.hypot(p.x - x, p.y - y, p.z - z);
+      const d = p.rayon || 1;
+      p.tx = (p.x - x) / d; p.ty = (p.y - y) / d; p.tz = (p.z - z) / d;
+      /* The direction it leaves in: roughly that one, so that the lobes are mixed up
+         at first and come apart as they go. */
+      const a = hasard(12.9898) * 2 * Math.PI, h = en3d ? 2 * hasard(78.233) - 1 : 0, c = Math.sqrt(1 - h * h);
+      const écart = 0.95 * Math.sqrt(hasard(45.164));
+      p.ex = écart * Math.cos(a) * c; p.ey = écart * Math.sin(a) * c; p.ez = écart * h;
+      // Some shoot ahead, in jets, others follow; each lobe has its own pace too
+      const angle = Math.atan2(p.ty + p.ey, p.tx + p.ex) + 2 * p.tz;
+      const jet = 0.5 + 0.2 * Math.sin(5 * angle + 1) + 0.17 * Math.sin(11 * angle) + 0.13 * Math.sin(17 * angle + 2);
+      p.élan = 0.02 + 0.6 * jet * Math.pow(hasard(37.719), 1.3);
+      // The heart empties little by little: it goes on throwing classes out for a while
+      p.retard = 0.03 * rangs.get(lobe) + 0.13 * Math.pow(hasard(63.137), 1.5);
+      p.allure = 1.25 + 0.7 * hasard(93.989);
+      p.ux = p.uy = p.uz = p.px = p.py = p.pz = 0;
+      p.dérive = { x: 0, y: 0, z: 0 };
+      p.cx = p.ax = x; p.cy = p.ay = y; p.cz = p.az = z;
+    });
     const forces = ["charge", "link", "ecart"]
       .map((nom) => [nom, g.d3Force(nom)]).filter(([, force]) => force);
     for (const [nom] of forces) g.d3Force(nom, null);
-    état = { positions, retenus: new Map(), forces, x, y, z, elapsed: 0, last: null };
-    for (const p of positions.values()) {
+    /* The bubbles push their neighbours only: pushing one another from end to end
+       of the graph, they would all gather in a ring around an empty middle. */
+    const charge = (forces.find(([nom]) => nom === "charge") || [])[1];
+    const portée = charge && charge.distanceMax ? charge.distanceMax() : null;
+    const finesse = charge && charge.theta ? charge.theta() : null;
+    if (portée) charge.distanceMax(étendue * (en3d ? 0.22 : 0.16));
+    // Far groups count as one bubble sooner than in the still graph: nobody sees it in the rush
+    if (finesse) charge.theta(2);
+    état = { corps, positions, forces, étendue, x, y, z, rendrePortée: () => {
+      if (portée) charge.distanceMax(portée);
+      if (finesse) charge.theta(finesse);
+    },
+      elapsed: 0, last: null, pas: 0 };
+    avancement = 0;
+    for (const p of corps) poser(p.node, p.cx, p.cy, p.cz);
+  }
+  function faireUnPas(t) {
+    const { corps, forces, étendue } = état;
+    for (const p of corps) {
       const n = p.node;
-      n.x = n.fx = x; n.y = n.fy = y;
       n.vx = n.vy = 0;
-      if (en3d) { n.z = n.fz = z; n.vz = 0; }
+      if (en3d) n.vz = 0;
+      if (p.main !== "libre") continue;
+      n.x = p.cx; n.y = p.cy;
+      if (en3d) n.z = p.cz;
+    }
+    // The push of the neighbours, felt in the middle of the flight; the links, which pull back, are left out
+    const poussée = rampe(t, 0.03, 0.15) * (1 - rampe(t, 0.5, 0.85));
+    // By far the longest to work out: once every three steps, and kept for the two others
+    if (état.pas % 3 === 0) {
+      if (poussée > 0.02) for (const [nom, force] of forces) if (nom === "charge") force(0.5 * poussée);
+      for (const p of corps) { p.px = p.node.vx; p.py = p.node.vy; p.pz = en3d ? p.node.vz : 0; }
+    }
+    const s = état.elapsed / 1000, max = étendue * 0.006;
+    const choc = 1 - Math.exp(-s / 0.3), dispersion = Math.pow(1 - Math.min(1, t / 0.9), 2);
+    for (const p of corps) {
+      if (p.main !== "libre") continue;
+      // Softened, so that a push is a drift and not a jolt
+      p.ux += 0.05 * (p.px * poussée - p.ux); p.uy += 0.05 * (p.py * poussée - p.uy); p.uz += 0.05 * (p.pz * poussée - p.uz);
+      const v = Math.hypot(p.ux, p.uy, p.uz), k = v > max ? max / v : 1;
+      const px = p.cx - état.x, py = p.cy - état.y, pz = p.cz - état.z;
+      const avant = Math.hypot(px, py, pz);
+      // The blast first, then a long flight that slows down without ever stopping before the end
+      const u = Math.max(0, Math.min(1, (t - p.retard) / (0.97 - p.retard)));
+      const part = p.élan * choc + (1 - p.élan) * (1 - Math.pow(1 - u, p.allure));
+      let x = p.tx + p.ex * dispersion, y = p.ty + p.ey * dispersion, z = p.tz + p.ez * dispersion;
+      const l = Math.hypot(x, y, z) || 1, visé = p.rayon * part;
+      // Where it would be alone, plus the drift; then its distance is put right: never less than before
+      const dérive = p.dérive;
+      const reste = 0.985 - 0.12 * rampe(t, 0.5, 0.95);
+      dérive.x = (dérive.x + p.ux * k) * reste; dérive.y = (dérive.y + p.uy * k) * reste; dérive.z = (dérive.z + p.uz * k) * reste;
+      /* Near the centre the same push turns a class much more: those that stay there went
+         round and round. They feel it only as they get away, */
+      const prise = rampe(visé, 0.12 * étendue, 0.5 * étendue);
+      x = (x / l) * visé + dérive.x * prise; y = (y / l) * visé + dérive.y * prise; z = (z / l) * visé + dérive.z * prise;
+      let d = Math.hypot(x, y, z) || 1;
+      // and a class only ever turns towards its place, never away from it
+      if (avant > 1e-6 && (x * p.tx + y * p.ty + z * p.tz) / d < (px * p.tx + py * p.ty + pz * p.tz) / avant) {
+        const k = d / avant;
+        x = px * k; y = py * k; z = pz * k;
+        d = Math.hypot(x, y, z) || 1;
+      }
+      const distance = Math.max(avant, Math.min(p.rayon, Math.max(visé, d)));
+      p.ax = p.cx; p.ay = p.cy; p.az = p.cz;
+      p.cx = état.x + (x / d) * distance;
+      p.cy = état.y + (y / d) * distance;
+      p.cz = état.z + (z / d) * distance;
     }
   }
   function avancer(temps) {
     if (!état) return;
-    if (état.last !== null) état.elapsed += temps - état.last;
+    if (enPause) { état.last = temps; return; }
+    // A slow image does not make the explosion jump: it only lasts a little longer
+    if (état.last !== null) état.elapsed += Math.min(120, temps - état.last);
     état.last = temps;
-    const t = Math.min(1, état.elapsed / 18000);
-    for (const p of état.retenus.values()) {
-      p.node.x = p.node.fx = p.x;
-      p.node.y = p.node.fy = p.y;
-      if (en3d) p.node.z = p.node.fz = p.z;
-    }
-    for (const p of état.positions.values()) {
-      const n = p.node;
-      const delay = p.phase * 0.12;
-      const u = Math.max(0, Math.min(1, (t - delay) / (1 - delay)));
-      const arrivée = 1 - Math.pow(1 - u, 2.2);
-      const courbe = 1.6 * (1 - u);
-      const dx = p.tx + p.dx * courbe, dy = p.ty + p.dy * courbe, dz = p.tz + p.dz * courbe;
-      const longueur = Math.hypot(dx, dy, dz) || 1;
-      const distance = p.rayon * arrivée / longueur;
-      n.x = n.fx = état.x + dx * distance;
-      n.y = n.fy = état.y + dy * distance;
-      if (en3d) n.z = n.fz = état.z + dz * distance;
+    const t = Math.min(1, état.elapsed / EXPLOSION_MS);
+    avancement = t;
+    while (état.pas * PAS_MS <= état.elapsed) { faireUnPas(t); état.pas++; }
+    const entre = 1 - (état.pas * PAS_MS - état.elapsed) / PAS_MS;
+    // The very last bit, less than a pixel or two, is made up for on the way
+    const fin = rampe(t, 0.9, 1);
+    for (const p of état.corps) {
+      if (p.main === "libre") {
+        let x = p.ax + (p.cx - p.ax) * entre - état.x, y = p.ay + (p.cy - p.ay) * entre - état.y, z = p.az + (p.cz - p.az) * entre - état.z;
+        x += (p.x - état.x - x) * fin; y += (p.y - état.y - y) * fin; z += (p.z - état.z - z) * fin;
+        // A straight line between two places cuts the corner, nearer to the centre: the distance is put right
+        const avant = Math.hypot(p.ax - état.x, p.ay - état.y, p.az - état.z);
+        const après = Math.hypot(p.cx - état.x, p.cy - état.y, p.cz - état.z);
+        const atteinte = avant + (après - avant) * entre;
+        const k = (atteinte + (p.rayon - atteinte) * fin) / (Math.hypot(x, y, z) || 1);
+        poser(p.node, état.x + x * k, état.y + y * k, état.z + z * k);
+      } else if (p.main === "posé") poser(p.node, p.cx, p.cy, p.cz);
     }
     if (t === 1) { finir(); réveiller(); }
     return t;
   }
+  // A class taken by the reader leaves the explosion, and stays where it is dropped
   function retirer(n) {
-    if (!état) return;
-    état.retenus.delete(n.id);
-    const p = état.positions.get(n.id);
+    const p = état && état.positions.get(n.id);
     if (!p) return;
-    état.positions.delete(n.id);
-    n.fx = p.fx; n.fy = p.fy;
-    if (en3d) n.fz = p.fz;
+    if (p.main === "libre") {
+      n.fx = p.fx; n.fy = p.fy;
+      if (en3d) n.fz = p.fz;
+    }
+    p.main = "pris";
   }
   function retenir(n) {
-    if (!état) return false;
-    état.retenus.set(n.id, { node: n, x: n.x, y: n.y, z: n.z || 0 });
-    n.fx = n.x; n.fy = n.y;
-    if (en3d) n.fz = n.z;
+    const p = état && état.positions.get(n.id);
+    if (!p) return false;
+    p.main = "posé";
+    p.cx = n.x; p.cy = n.y; p.cz = n.z || 0;
+    poser(n, p.cx, p.cy, p.cz);
     return true;
   }
   const adapterMouvement = () => { if (mouvementRéduit.matches) finir(); };
@@ -1539,7 +2047,10 @@ function créerExplosion(g, en3d) {
   return {
     commencer, finir, avancer, retirer, retenir,
     état: () => état,
-    positionFinale: (n) => (état && état.positions.get(n.id)) || n,
+    positionFinale: (n) => {
+      const p = état && état.positions.get(n.id);
+      return p && p.main === "libre" ? p : n;
+    },
     reprendre: () => { if (état) état.last = null; },
     detruire: () => {
       finir();
@@ -1548,6 +2059,9 @@ function créerExplosion(g, en3d) {
   };
 }
 
+/* The camera moves back this much while the explosion unfolds: little, and less than
+   the graph grows, or it would seem to shrink. */
+const RECUL_DE_L_EXPLOSION = 1.2;
 function créerZoomAutomatique(appliquer) {
   let précédent = null;
   const annuler = () => { précédent = null; };
@@ -1565,9 +2079,10 @@ function créerZoomAutomatique(appliquer) {
   return {
     commencer: () => { précédent = 1; },
     avancer: (t) => {
-      if (précédent === null || t === undefined) return;
-      const fondu = t * t * t * (10 + t * (6 * t - 15));
-      const facteur = 1 + 0.3 * fondu;
+      if (précédent === null || !t) return;
+      // Done before the last classes arrive, so that the end still grows on the screen
+      const fondu = rampe(t, 0.05, 0.8);
+      const facteur = Math.pow(RECUL_DE_L_EXPLOSION, fondu);
       appliquer(facteur / précédent);
       précédent = facteur;
       if (t === 1) annuler();
@@ -1628,8 +2143,79 @@ function reglagesCommuns(g) {
 
 /* ================================ 2D ================================ */
 // The opening view intentionally extends beyond the viewport; Fit still shows the whole graph.
-const ZOOM_INITIAL_2D = 3.2;
-const DISTANCE_INITIALE_3D = 0.32;
+const ZOOM_OUVERTURE_2D = 2.46;
+const DISTANCE_OUVERTURE_3D = 0.42;
+
+/* DR site: the names, as the 2D view and the image export paint them. (gx, gy)
+   is the place of a name in the coordinates of ctx, where a pixel is 1/echelle. */
+const FOND_RELATION = () => (TH.second ? "#1f3049" : "#dfeaf7");
+const FOND_ATTRIBUT = () => (TH.second ? "#3b3015" : "#fbf0d2");
+function peindreLesNoms(ctx, écrits, echelle) {
+  const plaque = (gauche, haut, largeur, hauteur, rayon) => {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(gauche, haut, largeur, hauteur, rayon);
+    else ctx.rect(gauche, haut, largeur, hauteur);
+    ctx.fill();
+  };
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  ctx.font = (S.policeLien || 12) / echelle + "px " + FONT_FAMILY;
+  for (const c of écrits) {
+    if (c.kind !== "relation") continue;
+    const largeur = c.w / echelle, hauteur = RELATION_HEIGHT / echelle;
+    ctx.globalAlpha = 0.94;
+    ctx.fillStyle = c.attribut ? FOND_ATTRIBUT() : FOND_RELATION();
+    plaque(c.gx - largeur / 2, c.gy - hauteur / 2, largeur, hauteur, 3 / echelle);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = TH.encre;
+    ctx.fillText(c.text, c.gx, c.gy);
+  }
+  // The classes: a chip with a dot of the class's colour, the chosen one in bold and ringed
+  ctx.textAlign = "left";
+  for (const c of écrits) {
+    if (c.kind !== "classe") continue;
+    const n = parId.get(c.key);
+    const choisie = c.key === choisi;
+    const largeur = c.w / echelle, hauteur = CHIP_HEIGHT / echelle;
+    const gauche = c.gx - largeur / 2;
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = TH.halo;
+    plaque(gauche, c.gy - hauteur / 2, largeur, hauteur, hauteur / 2);
+    ctx.globalAlpha = 1;
+    if (choisie) {
+      ctx.lineWidth = 1.5 / echelle;
+      ctx.strokeStyle = TH.encre;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(gauche + (CHIP_PAD + CHIP_DOT / 2) / echelle, c.gy, CHIP_DOT / 2 / echelle, 0, 2 * Math.PI);
+    ctx.fillStyle = n ? couleurN(n) : TH.encre;
+    ctx.fill();
+    ctx.font = (choisie ? "bold " + 13.5 / echelle : CHIP_FONT_SIZE / echelle) + "px " + FONT_FAMILY;
+    ctx.fillStyle = TH.encre;
+    ctx.fillText(c.text, gauche + (CHIP_PAD + CHIP_DOT + CHIP_GAP) / echelle, c.gy);
+  }
+  // The lobe names: a chip too, bigger, with a dot of the lobe's colour
+  ctx.font = "bold " + LOBE_FONT_SIZE / echelle + "px " + FONT_FAMILY;
+  for (const c of écrits) {
+    if (c.kind !== "lobe") continue;
+    const alpha = c.alpha === undefined ? c.opacity : c.alpha;
+    const gauche = c.gx + (c.dx - c.w / 2) / echelle;
+    const milieu = c.gy + c.dy / echelle;
+    const hauteur = LOBE_HEIGHT / echelle;
+    ctx.globalAlpha = alpha * 0.92;
+    ctx.fillStyle = TH.halo;
+    plaque(gauche, milieu - hauteur / 2, c.w / echelle, hauteur, hauteur / 2);
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(gauche + (LOBE_PAD + 4) / echelle, milieu, 4 / echelle, 0, 2 * Math.PI);
+    ctx.fillStyle = groupColour(c.group);
+    ctx.fill();
+    ctx.fillStyle = TH.encre;
+    ctx.fillText(c.group.name, gauche + (LOBE_PAD + LOBE_DOT) / echelle, milieu);
+  }
+  ctx.globalAlpha = 1;
+}
 
 function monter2d() {
   hote.style.visibility = "hidden";
@@ -1637,23 +2223,96 @@ function monter2d() {
   const animation = créerExplosion(g, false);
   const zoomAuto = créerZoomAutomatique((facteur) => g.zoom(g.zoom() / facteur, 0));
   let prêtÀMontrer = false;
+  /* DR site: the arrowheads of this image, by colour, drawn after all the lines and
+     before the first bubble: going back and forth between lines and shapes is slow.
+     Eight to a path, measured: one by one or by the hundred is slower. */
+  const FLÈCHES_PAR_TRACÉ = 8;
+  const flèches = new Map();
+  function dessinerLesFlèches(ctx) {
+    for (const [couleur, points] of flèches) {
+      ctx.fillStyle = couleur;
+      for (let i = 0; i < points.length;) {
+        ctx.beginPath();
+        for (const fin = Math.min(points.length, i + 6 * FLÈCHES_PAR_TRACÉ); i < fin; i += 6) {
+          ctx.moveTo(points[i], points[i + 1]);
+          ctx.lineTo(points[i + 2], points[i + 3]);
+          ctx.lineTo(points[i + 4], points[i + 5]);
+        }
+        ctx.fill();
+      }
+    }
+    flèches.clear();
+  }
+  // DR site: the part of the graph on the screen, measured before each image
+  const fenêtre = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity, k: 1 };
+  function cadrerLaFenêtre() {
+    const a = g.screen2GraphCoords(0, 0), b = g.screen2GraphCoords(hote.clientWidth, hote.clientHeight);
+    fenêtre.k = g.zoom() || 1;
+    fenêtre.x0 = a.x; fenêtre.y0 = a.y; fenêtre.x1 = b.x; fenêtre.y1 = b.y;
+  }
+  function dansLaFenêtre(l) {
+    const a = l.source, b = l.target;
+    if (a.x === undefined || b.x === undefined) return true;
+    // A curved line strays from its ends, and one from a class to itself loops beside it
+    const marge = a === b ? 80 : l.courbure ? Math.abs(l.courbure) * Math.hypot(b.x - a.x, b.y - a.y) : 0;
+    return Math.max(a.x, b.x) + marge > fenêtre.x0 && Math.min(a.x, b.x) - marge < fenêtre.x1 &&
+      Math.max(a.y, b.y) + marge > fenêtre.y0 && Math.min(a.y, b.y) - marge < fenêtre.y1;
+  }
   reglagesCommuns(g)
     .minZoom(0.02)
     .maxZoom(24)
-    .linkVisibility((l) => propriétésVisibles || !lienDePropriété(l))
+    // DR site: only what is on the screen is drawn (cf. cadrerLaFenêtre)
+    .nodeVisibility((n) => !n.__caché && n.x + n.r > fenêtre.x0 && n.x - n.r < fenêtre.x1 &&
+      n.y + n.r > fenêtre.y0 && n.y - n.r < fenêtre.y1)
+    .linkVisibility((l) => !lienCaché(l) && dansLaFenêtre(l))
     .linkWidth((l) => l.ep)
+    /* DR site: each line is drawn on its own. The library puts all those of a
+       colour in one path, and a path of a thousand lines crossing one another
+       takes the graphics card four times as long as the lines one by one. */
+    .linkCanvasObjectMode(() => "replace")
+    .linkCanvasObject((l, ctx, echelle) => {
+      const a = l.source, b = l.target, courbe = l.__controlPoints;
+      if (typeof a.x !== "number" || typeof b.x !== "number") return;
+      ctx.strokeStyle = voiléL(l) ? COULEUR_VOILEE() : couleurL(l);
+      ctx.lineWidth = l.ep / echelle;
+      if (l.tirets) ctx.setLineDash(l.tirets);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      if (!courbe) ctx.lineTo(b.x, b.y);
+      else if (courbe.length === 2) ctx.quadraticCurveTo(courbe[0], courbe[1], b.x, b.y);
+      else ctx.bezierCurveTo(courbe[0], courbe[1], courbe[2], courbe[3], b.x, b.y);
+      ctx.stroke();
+      if (l.tirets) ctx.setLineDash([]);
+      // The arrowhead touches the bubble of arrival; one off the screen is not drawn
+      if (!l.fleche || fenêtre.k * 6 < 3 || avancement < 0.7) return;
+      const [cx, cy] = courbe ? courbe.slice(-2) : [a.x, a.y];
+      const d = Math.hypot(b.x - cx, b.y - cy);
+      if (d <= b.r) return;
+      const ux = (b.x - cx) / d, uy = (b.y - cy) / d, x = b.x - ux * b.r, y = b.y - uy * b.r;
+      if (x < fenêtre.x0 || x > fenêtre.x1 || y < fenêtre.y0 || y > fenêtre.y1) return;
+      const long = 6 * rampe(avancement, 0.7, 1), large = long / 3.2;
+      const couleur = ctx.strokeStyle;
+      if (!flèches.has(couleur)) flèches.set(couleur, []);
+      flèches.get(couleur).push(x, y, x - ux * long - uy * large, y - uy * long + ux * large,
+        x - ux * long + uy * large, y - uy * long - ux * large);
+    })
     /* Le rayon DESSINÉ, que la bibliothèque prend pour poser la pointe
        (racine carrée de la valeur × taille relative). Sans lui elle croit
        des disques de quatre, et la pointe finit sous le disque d'arrivée.
        Et une pointe de six : le sens se lit sur elle. */
     .nodeRelSize(1)
     .nodeVal((n) => n.r * n.r)
-    .linkDirectionalArrowLength((l) => (l.fleche ? 6 : 0))
+    .linkDirectionalArrowLength(0)
+    /* DR site: the library finds what is under the pointer by painting the whole
+       graph a second time and reading it back at every image; the distances are
+       enough (cf. sous and survoler). */
+    .enablePointerInteraction(false)
     .nodeCanvasObject((n, ctx, echelle) => {
+      if (flèches.size) dessinerLesFlèches(ctx);
       const voilé = voiléN(n.id);
       ctx.globalAlpha = voilé ? OPACITE_VOILE : 1;
       ctx.beginPath();
-      ctx.arc(n.x, n.y, n.r, 0, 2 * Math.PI);
+      ctx.arc(n.x, n.y, n.r * grosseur(), 0, 2 * Math.PI);
       ctx.fillStyle = couleurN(n);
       ctx.fill();
       /* L'anneau de la classe ouverte : le même repère qu'en volume, et
@@ -1677,12 +2336,6 @@ function monter2d() {
         ctx.setLineDash([]);
       }
       ctx.globalAlpha = 1;
-    })
-    .nodePointerAreaPaint((n, couleur, ctx) => {
-      ctx.fillStyle = couleur;
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, n.r + 3, 0, 2 * Math.PI);
-      ctx.fill();
     });
   if (typeof g.linkLineDash === "function") g.linkLineDash((l) => l.tirets);
 
@@ -1695,7 +2348,7 @@ function monter2d() {
     const maintenant = performance.now();
     if (maintenant - kEnsembleTemps > 2000) {
       kEnsembleTemps = maintenant;
-      const box = g.getGraphBbox();
+      const box = animation.état() ? boîteFinale(() => true) : g.getGraphBbox();
       if (box) {
         kEnsemble = Math.min(
           Math.max(1, hote.clientWidth - 92) / Math.max(1, box.x[1] - box.x[0]),
@@ -1706,6 +2359,7 @@ function monter2d() {
     return kEnsemble > 0 ? k / kEnsemble : 0;
   }
   let écritsAvant = new Map();
+  let nomsÉcrits = [];
   let lobesÉcrits = [];
   const attributs2d = [];
   for (const n of S.noeuds) {
@@ -1717,6 +2371,8 @@ function monter2d() {
       attributs2d.push({ n, propriété, x: Math.cos(angle) * distance, y: Math.sin(angle) * distance });
     }
   }
+  const attributEnVue = (a) => !a.n.__caché && typeof a.n.x === "number" &&
+    a.n.x + 90 > fenêtre.x0 && a.n.x - 90 < fenêtre.x1 && a.n.y + 90 > fenêtre.y0 && a.n.y - 90 < fenêtre.y1;
   let liensPropriétés = [];
   function milieuLien2d(l, p) {
     const a = l.source, b = l.target;
@@ -1732,7 +2388,11 @@ function monter2d() {
 
   /* Les noms, par-dessus tous les disques — posés avant, ils passeraient
      dessous. Ils suivent leur nœud : la physique les déplace avec lui. */
-  g.onRenderFramePre(() => zoomAuto.avancer(animation.avancer(performance.now())));
+  g.onRenderFramePre(() => {
+    zoomAuto.avancer(animation.avancer(performance.now()));
+    cadrerLaFenêtre();
+    flèches.clear();
+  });
   g.onRenderFramePost((ctx, echelle) => {
     /* Le même filet qu'en volume : une épingle rendue à la simulation par
        la bibliothèque est reposée à l'image suivante. */
@@ -1746,29 +2406,26 @@ function monter2d() {
     ctx.textBaseline = "middle";
     ctx.lineJoin = "round";
     ctx.miterLimit = 2;
-    const police = CHIP_FONT_SIZE / echelle;
-    const policeLien = (S.policeLien || 12) / echelle;
 
-    if (propriétésVisibles) {
+    {
       ctx.save();
       const p = { x: 0, y: 0 };
       const étatExplosion = animation.état();
-      const écart = étatExplosion ? Math.min(1, étatExplosion.elapsed / 2500) : 1;
-      for (const éteint of choisi || selectedGroup ? [false, true] : [false]) {
+      const écart = étatExplosion ? rampe(étatExplosion.elapsed, 0, 3500) : 1;
+      for (const éteint of choixEnCours() ? [false, true] : [false]) {
         ctx.globalAlpha = éteint ? 0.12 : 0.6;
         ctx.lineWidth = 1 / echelle;
         ctx.strokeStyle = TH.encreLien;
         ctx.beginPath();
-        for (const a of attributs2d) {
-          if (voiléN(a.n.id) !== éteint || typeof a.n.x !== "number" || typeof a.n.y !== "number") continue;
+        const montrés = attributsMontrés() ? attributs2d.filter((a) => attributEnVue(a) && voiléAttribut(a) === éteint) : [];
+        for (const a of montrés) {
           ctx.moveTo(a.n.x, a.n.y);
           ctx.lineTo(a.n.x + a.x * écart, a.n.y + a.y * écart);
         }
         ctx.stroke();
         ctx.fillStyle = TH.second ? "#e5ba58" : "#c58a16";
         ctx.beginPath();
-        for (const a of attributs2d) {
-          if (voiléN(a.n.id) !== éteint || typeof a.n.x !== "number" || typeof a.n.y !== "number") continue;
+        for (const a of montrés) {
           const x = a.n.x + a.x * écart, y = a.n.y + a.y * écart, rayon = 2.5 / echelle;
           ctx.moveTo(x + rayon, y);
           ctx.arc(x, y, rayon, 0, 2 * Math.PI);
@@ -1778,7 +2435,7 @@ function monter2d() {
         ctx.fillStyle = TH.second ? "#8ab7ef" : "#3976b9";
         ctx.beginPath();
         for (const l of liensPropriétés) {
-          if (voiléL(l) !== éteint || !milieuLien2d(l, p)) continue;
+          if (lienCaché(l) || !dansLaFenêtre(l) || voiléL(l) !== éteint || !milieuLien2d(l, p)) continue;
           ctx.rect(p.x - 2 / echelle, p.y - 2 / echelle, 4 / echelle, 4 / echelle);
         }
         ctx.fill();
@@ -1795,7 +2452,7 @@ function monter2d() {
       return p.x < -80 || p.y < -40 || p.x > largeurToile + 80 || p.y > hauteurToile + 40 ? null : p;
     };
     const candidats = [];
-    const fondu = lobeNamesAlpha(zoom || 1);
+    const fondu = lobeNamesAlpha(zoom || 1) * rampe(avancement, 0.4, 0.7);
     if (fondu > 0.02) {
       for (const { group, core } of currentLobeCores(false)) {
         if (!lobeNamed(group)) continue;
@@ -1814,9 +2471,9 @@ function monter2d() {
         /* Un nom voilé ne s'atténue pas : il s'en va. À un huitième de
            teinte il ne se lit plus, et il continue d'occuper la place de
            celui qu'on veut lire. */
-        if (typeof n.x !== "number" || voiléN(n.id)) continue;
+        if (typeof n.x !== "number" || n.__caché || voiléN(n.id)) continue;
         const tier = classTier(n);
-        if (tier === 3 && n.r * zoom < CLASS_NAME_SIZE) continue;
+        if (tier === 3 && n.r * zoom < CLASS_NAME_SIZE && nbMontrées > PEU_DE_CLASSES) continue;
         const largeur = n.id === choisi ? chosenNameWidth(n) : classNameWidth(n);
         let x = n.x, y = n.y;
         const ecart = n.r + (3 + CHIP_HEIGHT / 2) / echelle;
@@ -1829,10 +2486,16 @@ function monter2d() {
         candidats.push({ kind: "classe", key: n.id, text: n.label, tier, weight: n.r + (n.lpos !== undefined ? 20 : 0),
           x: p.x, y: p.y, w: largeur, h: CHIP_HEIGHT, gx: x, gy: y });
       }
+      const deprès = zoom >= PROPERTY_NAMES_ZOOM && avancement > 0.6;
       for (const l of g.graphData().links) {
-        // DR site: the names of relations are those of the chosen class only
-        if (!l.rel || !choisi || voiléL(l) || (!propriétésVisibles && lienDePropriété(l))) continue;
+        /* DR site: the names of relations are those of what is chosen; without a
+           choice, those of the properties near (cf. PROPERTY_NAMES_ZOOM). */
+        if (!l.rel || lienCaché(l) || !dansLaFenêtre(l)) continue;
+        const demandée = !!(choisi || boutsChoisis());
+        if (demandée ? voiléL(l) : !deprès || !lienDePropriété(l) || voiléL(l)) continue;
         const a = l.source, b = l.target;
+        const largeur = largeurDeRelation(l.rel);
+        if (!demandée && Math.hypot(b.x - a.x, b.y - a.y) * echelle < largeur + 24) continue;
         if (!a || typeof a.x !== "number" || !b || typeof b.x !== "number") continue;
         const t = l.lt === undefined ? 0.5 : l.lt;
         let mx = a.x + (b.x - a.x) * t;
@@ -1856,77 +2519,30 @@ function monter2d() {
         }
         const p = àLÉcran(mx, my);
         if (!p) continue;
-        candidats.push({ kind: "relation", key: "lien:" + a.id + ">" + b.id + ":" + l.rel, text: l.rel, tier: 2, weight: 12,
-          x: p.x, y: p.y, w: textWidth(l.rel, LINK_FONT), h: (S.policeLien || 12) + 3, gx: mx, gy: my });
+        candidats.push({ kind: "relation", key: "lien:" + a.id + ">" + b.id + ":" + l.rel, text: l.rel,
+          tier: demandée ? 2 : 4, weight: 12, x: p.x, y: p.y, w: largeur, h: RELATION_HEIGHT, gx: mx, gy: my });
+      }
+      if (attributsMontrés() && avancement > 0.6) {
+        attributs2d.forEach((a, i) => {
+          const demandé = boutsChoisis() ? !voiléAttribut(a) : a.n.id === choisi;
+          if (!attributEnVue(a) || (!demandé && (choisi || !deprès || voiléAttribut(a)))) return;
+          const x = a.n.x + a.x, y = a.n.y + a.y + 12 / echelle;
+          const largeur = largeurDeRelation(a.propriété.label);
+          if (!demandé && Math.hypot(a.x, a.y) * echelle < 40) return;
+          const p = àLÉcran(x, y);
+          if (p) candidats.push({ kind: "relation", key: "attribut:" + i, text: a.propriété.label, attribut: true,
+            tier: demandé ? 2 : 4, weight: 8, x: p.x, y: p.y, w: largeur, h: RELATION_HEIGHT, gx: x, gy: y });
+        });
       }
     }
     const { placed: écrits, places } = placeLabels(candidats, écritsAvant, zonesOccupées(), budgetDeNoms(),
       { w: largeurToile, h: hauteurToile });
     écritsAvant = places;
+    nomsÉcrits = écrits;
     // A lobe name that is fading out is no longer clicked instead of the class under it
     lobesÉcrits = écrits.filter((c) => c.kind === "lobe" && c.alpha >= 0.5);
 
-    // DR site: the pale ground of a name, with round ends
-    const fondDeNom = (gauche, haut, largeur, hauteur) => {
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(gauche, haut, largeur, hauteur, hauteur / 2);
-      else ctx.rect(gauche, haut, largeur, hauteur);
-      ctx.fill();
-    };
-    // The classes: a chip with a dot of the class's colour, the chosen one in bold and ringed
-    ctx.textAlign = "left";
-    for (const c of écrits) {
-      if (c.kind !== "classe") continue;
-      const n = parId.get(c.key);
-      const choisie = c.key === choisi;
-      const largeur = c.w / echelle, hauteur = CHIP_HEIGHT / echelle;
-      const gauche = c.gx - largeur / 2;
-      ctx.globalAlpha = 0.9;
-      ctx.fillStyle = TH.halo;
-      fondDeNom(gauche, c.gy - hauteur / 2, largeur, hauteur);
-      ctx.globalAlpha = 1;
-      if (choisie) {
-        ctx.lineWidth = 1.5 / echelle;
-        ctx.strokeStyle = TH.encre;
-        ctx.stroke();
-      }
-      ctx.beginPath();
-      ctx.arc(gauche + (CHIP_PAD + CHIP_DOT / 2) / echelle, c.gy, CHIP_DOT / 2 / echelle, 0, 2 * Math.PI);
-      ctx.fillStyle = n ? couleurN(n) : TH.encre;
-      ctx.fill();
-      ctx.font = choisie ? "bold " + 13.5 / echelle + "px " + FONT_FAMILY : police + "px " + FONT_FAMILY;
-      ctx.fillStyle = TH.encre;
-      ctx.fillText(c.text, gauche + (CHIP_PAD + CHIP_DOT + CHIP_GAP) / echelle, c.gy);
-    }
-    ctx.textAlign = "center";
-    ctx.font = policeLien + "px " + FONT_FAMILY;
-    ctx.lineWidth = 2.5 / echelle;
-    ctx.strokeStyle = TH.halo;
-    ctx.fillStyle = TH.encreLien;
-    for (const c of écrits) {
-      if (c.kind !== "relation") continue;
-      ctx.strokeText(c.text, c.gx, c.gy);
-      ctx.fillText(c.text, c.gx, c.gy);
-    }
-    // The lobe names: a chip too, bigger, with a dot of the lobe's colour
-    ctx.font = "bold " + LOBE_FONT_SIZE / echelle + "px " + FONT_FAMILY;
-    ctx.textAlign = "left";
-    for (const c of écrits) {
-      if (c.kind !== "lobe") continue;
-      const gauche = c.gx + (c.dx - c.w / 2) / echelle;
-      const milieu = c.gy + c.dy / echelle;
-      const hauteur = LOBE_HEIGHT / echelle;
-      ctx.globalAlpha = c.alpha * 0.92;
-      ctx.fillStyle = TH.halo;
-      fondDeNom(gauche, milieu - hauteur / 2, c.w / echelle, hauteur);
-      ctx.globalAlpha = c.alpha;
-      ctx.beginPath();
-      ctx.arc(gauche + (LOBE_PAD + 4) / echelle, milieu, 4 / echelle, 0, 2 * Math.PI);
-      ctx.fillStyle = groupColour(c.group);
-      ctx.fill();
-      ctx.fillStyle = TH.encre;
-      ctx.fillText(c.group.name, gauche + (LOBE_PAD + LOBE_DOT) / echelle, milieu);
-    }
+    peindreLesNoms(ctx, écrits, echelle);
     ctx.globalAlpha = 1;
     if (prêtÀMontrer) { hote.style.visibility = ""; prêtÀMontrer = false; }
   });
@@ -1975,7 +2591,7 @@ function monter2d() {
     const k = g.zoom() || 1;
     let meilleur = null, meilleureD = Infinity;
     for (const n of g.graphData().nodes) {
-      if (typeof n.x !== "number") continue;
+      if (typeof n.x !== "number" || n.__caché) continue;
       const d = Math.hypot(n.x - p.x, n.y - p.y);
       if (d < n.r + 6 / k && d < meilleureD) { meilleureD = d; meilleur = n; }
     }
@@ -1987,25 +2603,24 @@ function monter2d() {
     return lobesÉcrits.find((c) => Math.abs(x - c.x) <= c.w / 2 && Math.abs(y - c.y) <= c.h / 2);
   };
   const propriétéSous = (ev) => {
-    if (!propriétésVisibles) return null;
     const p = g.screen2GraphCoords(ev.clientX - cadre.left, ev.clientY - cadre.top);
     const k = g.zoom() || 1;
     const rayon = ev.pointerType === "touch" ? 9 : 6;
     const étatExplosion = animation.état();
-    const écart = étatExplosion ? Math.min(1, étatExplosion.elapsed / 2500) : 1;
+    const écart = étatExplosion ? rampe(étatExplosion.elapsed, 0, 3500) : 1;
     let meilleure = null, distance = rayon * rayon;
     const vérifier = (x, y, propriété) => {
       const d = ((x - p.x) ** 2 + (y - p.y) ** 2) * k * k;
       if (d < distance) { meilleure = propriété; distance = d; }
     };
-    for (const a of attributs2d) {
-      if (!voiléN(a.n.id) && typeof a.n.x === "number" && typeof a.n.y === "number") {
+    for (const a of attributsMontrés() ? attributs2d : []) {
+      if (attributEnVue(a) && !voiléAttribut(a)) {
         vérifier(a.n.x + a.x * écart, a.n.y + a.y * écart, a.propriété);
       }
     }
     const milieu = { x: 0, y: 0 };
     for (const l of liensPropriétés) {
-      if (!voiléL(l) && milieuLien2d(l, milieu)) {
+      if (!lienCaché(l) && !voiléL(l) && milieuLien2d(l, milieu)) {
         vérifier(milieu.x, milieu.y, propriétésParId.get(l.propriété));
       }
     }
@@ -2063,7 +2678,7 @@ function monter2d() {
         if (immobile) {
           // DR site: a click on the name of a lobe chooses it.
           if (presseFond.lobe) toggleLobe(presseFond.lobe.group);
-          else if (presseFond.propriété && propriétésVisibles) montrerPropriété(presseFond.propriété);
+          else if (presseFond.propriété) montrerPropriété(presseFond.propriété);
           else montrerFiche(null);
         }
       }
@@ -2088,6 +2703,25 @@ function monter2d() {
     donnerDeLEnergie();
     if (!glisse.bouge && ev.type === "pointerup") montrerFiche(n.id);
   };
+  // DR site: what the pointer is over, looked for once per image at most
+  let survolPrévu = null;
+  const survoler = (ev) => {
+    if (ev.pointerType === "touch") return;
+    const déjàPrévu = !!survolPrévu;
+    survolPrévu = ev;
+    if (déjàPrévu) return;
+    requestAnimationFrame(() => {
+      const e = survolPrévu;
+      survolPrévu = null;
+      if (!vivant || e.buttons) return;
+      const { n } = sous(e);
+      survolé = n ? n.id : null;
+      toile2d.classList.toggle("visable", !!(n || nomDeLobeSous(e) || propriétéSous(e)));
+    });
+  };
+  const quitter = () => { survolé = null; };
+  toile2d.addEventListener("pointermove", survoler);
+  toile2d.addEventListener("pointerleave", quitter);
   toile2d.addEventListener("pointerdown", debut, true);
   toile2d.addEventListener("pointermove", bouge);
   toile2d.addEventListener("pointerup", fin);
@@ -2105,16 +2739,28 @@ function monter2d() {
     }
     return box;
   }
-  function commencerExplosion() {
-    animation.commencer();
-    if (animation.état() && !choisi && !selectedGroup) zoomAuto.commencer();
+  // The opening pose, or the closer one where the explosion starts
+  function cadrerLOuverture(ms, rapproché) {
+    const box = boîteFinale(() => true);
+    if (!box) return;
+    const k = Math.min((hote.clientWidth - 92) / Math.max(1, box.x[1] - box.x[0]),
+      (hote.clientHeight - 92) / Math.max(1, box.y[1] - box.y[0]));
+    g.centerAt((box.x[0] + box.x[1]) / 2, (box.y[0] + box.y[1]) / 2, ms);
+    g.zoom(Math.min(24, k * ZOOM_OUVERTURE_2D * (rapproché ? RECUL_DE_L_EXPLOSION : 1)), ms);
+  }
+  function commencerExplosion(ouverture) {
+    animation.commencer(!ouverture);
+    const enScène = !!animation.état();
+    if (choixEnCours() && !ouverture) return;
+    cadrerLOuverture(0, enScène);
+    if (enScène && !choixEnCours()) zoomAuto.commencer();
   }
   let vivant = true;
   return {
     g,
     cadrer: () => {
-      if (!animation.état()) { g.zoomToFit(400, 46); return; }
-      const box = boîteFinale(() => true);
+      if (!animation.état()) { g.zoomToFit(400, 46, (n) => !n.__caché); return; }
+      const box = boîteFinale((n) => !n.__caché);
       if (!box) return;
       const k = Math.min((hote.clientWidth - 92) / Math.max(1, box.x[1] - box.x[0]),
         (hote.clientHeight - 92) / Math.max(1, box.y[1] - box.y[0]));
@@ -2122,6 +2768,14 @@ function monter2d() {
       g.zoom(Math.max(0.02, k), 400);
     },
     viser: (n) => g.centerAt(n.x, n.y, 500),
+    // DR site: for the exports: where a class is on the screen, the names written, and the image
+    versÉcran: (n) => {
+      if (typeof n.x !== "number") return null;
+      const p = g.graph2ScreenCoords(n.x, n.y);
+      return { x: p.x, y: p.y, r: n.r * g.zoom() };
+    },
+    noms: () => nomsÉcrits,
+    image: () => hote.querySelector("canvas"),
     // DR site: the + and − buttons
     zoomer: (f) => g.zoom(g.zoom() * f, 250),
     /* DR site: frame some classes in the part of the canvas that the
@@ -2146,14 +2800,11 @@ function monter2d() {
     ouverture: () => {
       setTimeout(() => {
         if (!vivant) return;
-        g.zoomToFit(0, 46);
-        const zoom = ZOOM_INITIAL_2D / (mouvementRéduit.matches ? 1.3 : 1);
-        g.zoom(Math.min(24, g.zoom() * zoom), 0);
-        commencerExplosion();
+        commencerExplosion(true);
         prêtÀMontrer = true;
       }, 60);
     },
-    explosion: commencerExplosion,
+    explosion: () => commencerExplosion(false),
     animationEnCours: () => !!animation.état(),
     libérerPourInteragir: animation.retirer,
     réveil: animation.reprendre,
@@ -2164,6 +2815,10 @@ function monter2d() {
       hote.style.visibility = "";
       window.removeEventListener("resize", remesurer);
       window.removeEventListener("scroll", remesurer, true);
+      survolé = null;
+      toile2d.classList.remove("visable");
+      toile2d.removeEventListener("pointermove", survoler);
+      toile2d.removeEventListener("pointerleave", quitter);
       toile2d.removeEventListener("pointerdown", debut, true);
       toile2d.removeEventListener("pointermove", bouge);
       toile2d.removeEventListener("pointerup", fin);
@@ -2223,42 +2878,73 @@ function monter3d() {
     for (const n of S.noeuds) n.z = (Math.random() - 0.5) * amorce;
   }
   const g = new ForceGraph3D(hote, { controlType: "orbit" });
-  let unitéLigne = null, directionLigne = null, axeLigne = null;
+  /* DR site: THE LINES, ALL AT ONCE. The library makes an object of each relation,
+     which the graphics card has to be given one by one, at every image. They stay,
+     unseen, to be clicked (cf. viserLigne); what is drawn is one object per colour,
+     which goes through the same table of ends (cf. grouperLesLignes). */
+  let bouts = null, tableDesBouts = null;
+  const lignesParMatière = new Map();
   g.linkPositionUpdate((objet, position, lien) => {
-    if (objet.type !== "Line") return false;
-    const a = position.start, b = position.end;
-    const distance = Math.hypot(b.x - a.x, (b.y || 0) - (a.y || 0), (b.z || 0) - (a.z || 0));
-    if (lien.courbure || !distance) {
-      if (objet.geometry === unitéLigne) {
-        objet.geometry = unitéLigne.clone();
-        objet.position.set(0, 0, 0);
-        objet.quaternion.identity();
-        objet.scale.set(1, 1, 1);
-      }
-      return false;
+    if (objet.type !== "Line" || lien.__rang === undefined) return false;
+    if (bouts) {
+      const { start: a, end: b } = position, i = lien.__rang * 6;
+      bouts[i] = a.x; bouts[i + 1] = a.y || 0; bouts[i + 2] = a.z || 0;
+      bouts[i + 3] = b.x; bouts[i + 4] = b.y || 0; bouts[i + 5] = b.z || 0;
+      tableDesBouts.needsUpdate = true;
     }
-    if (!unitéLigne) {
-      unitéLigne = objet.geometry.clone();
-      const points = unitéLigne.getAttribute("position");
-      points.array.set([0, 0, 0, 0, 0, 1]);
-      points.needsUpdate = true;
-      unitéLigne.computeBoundingSphere();
-      directionLigne = objet.position.clone();
-      axeLigne = objet.position.clone().set(0, 0, 1);
-    }
-    if (objet.geometry !== unitéLigne) {
-      const précédente = objet.geometry;
-      objet.geometry = unitéLigne;
-      précédente.dispose();
-    }
-    objet.position.set(a.x, a.y || 0, a.z || 0);
-    // Uniform scaling preserves the graph library's line hit-test threshold.
-    objet.scale.set(distance, distance, distance);
-    directionLigne.set(b.x - a.x, (b.y || 0) - (a.y || 0), (b.z || 0) - (a.z || 0))
-      .multiplyScalar(1 / distance);
-    objet.quaternion.setFromUnitVectors(axeLigne, directionLigne);
     return true;
   });
+  function viserLigne(o, l, rc, touches) {
+    const a = l.source, b = l.target;
+    if (typeof a.x !== "number" || typeof b.x !== "number" || a === b) return;
+    const v = o.position.clone(), w = o.position.clone(), surRayon = o.position.clone(), surLigne = o.position.clone();
+    v.set(a.x, a.y, a.z || 0);
+    w.set(b.x, b.y, b.z || 0);
+    const seuil = (rc.params.Line && rc.params.Line.threshold) || 1;
+    if (rc.ray.distanceSqToSegment(v, w, surRayon, surLigne) > seuil * seuil) return;
+    const distance = rc.ray.origin.distanceTo(surRayon);
+    if (distance >= rc.near && distance <= rc.far) touches.push({ distance, point: surLigne, object: o });
+  }
+  /* The objects are made with the classes of the library's own lines: three itself
+     is not within reach. A "Line" that says it is made of segments is drawn so. */
+  function grouperLesLignes(liens) {
+    const modèle = liens.find((l) => l.__lineObj);
+    if (!modèle) return;
+    const Ligne = modèle.__lineObj.constructor, Géométrie = modèle.__lineObj.geometry.constructor;
+    if (!bouts) {
+      bouts = new Float32Array(liens.length * 6);
+      const attribut = modèle.__lineObj.geometry.getAttribute("position");
+      tableDesBouts = new attribut.constructor(bouts, 3);
+      liens.forEach((l, i) => {
+        const a = l.source, b = l.target;
+        bouts.set([a.x || 0, a.y || 0, a.z || 0, b.x || 0, b.y || 0, b.z || 0], i * 6);
+      });
+    }
+    const rangs = new Map();
+    for (const l of liens) {
+      const o = l.__lineObj;
+      if (!o || lienCaché(l)) continue;
+      const m = matériau(matsL, protoL, couleurL(l), voiléL(l));
+      if (!rangs.has(m)) rangs.set(m, []);
+      rangs.get(m).push(l.__rang * 2, l.__rang * 2 + 1);
+    }
+    for (const [m, objet] of lignesParMatière) if (!rangs.has(m)) objet.visible = false;
+    for (const [m, suite] of rangs) {
+      let objet = lignesParMatière.get(m);
+      if (!objet) {
+        const géométrie = new Géométrie();
+        géométrie.setAttribute("position", tableDesBouts);
+        objet = new Ligne(géométrie, m);
+        objet.isLineSegments = true;
+        objet.frustumCulled = false;
+        objet.raycast = () => {};
+        g.scene().add(objet);
+        lignesParMatière.set(m, objet);
+      }
+      objet.geometry.setIndex(suite);
+      objet.visible = true;
+    }
+  }
   reglagesCommuns(g)
     /* Le rayon d'une sphère vaut la RACINE CUBIQUE de sa valeur : lui
        passer le rayon voulu tel quel donnait des billes de deux pixels. */
@@ -2296,10 +2982,10 @@ function monter3d() {
       const propriété = (ev && propriétéSous(ev)) || propriétésParId.get(l.propriété);
       const lobe = ev && nomDeLobeSous(ev);
       if (lobe) toggleLobe(lobe.group);
-      else if (propriété && propriétésVisibles) montrerPropriété(propriété);
+      else if (propriété) montrerPropriété(propriété);
     })
     .linkOpacity(0.5)
-    .graphData({ nodes: S.noeuds, links: liensBruts.map((l) => Object.assign({}, l)) });
+    .graphData({ nodes: S.noeuds, links: liensBruts.map((l, i) => Object.assign({ __rang: i }, l)) });
   poserLesForces(g, true);
   reposerLesÉpingles();
 
@@ -2312,11 +2998,16 @@ function monter3d() {
       z: t.z + (p.z - t.z) * facteur }, { x: t.x, y: t.y, z: t.z }, 0);
   });
   let afficherAttributs = false;
-  function commencerExplosion() {
+  function commencerExplosion(ouverture) {
     afficherAttributs = true;
-    animation.commencer();
-    if (animation.état() && !choisi && !selectedGroup) zoomAuto.commencer();
+    animation.commencer(!ouverture);
+    const enScène = !!animation.état();
+    if (choixEnCours() && !ouverture) return;
+    cadrer(0, DISTANCE_OUVERTURE_3D / (enScène ? RECUL_DE_L_EXPLOSION : 1));
+    if (enScène && !choixEnCours()) zoomAuto.commencer();
   }
+  // Called just before the library puts the objects in place: the scene and the names move together
+  g.onEngineTick(() => zoomAuto.avancer(animation.avancer(performance.now())));
   const positionFinale = animation.positionFinale;
 
   /* ------------------------------------------------------------------
@@ -2403,11 +3094,12 @@ function monter3d() {
       if (!o.__gardée) {
         const rayonOriginal = o.raycast.bind(o);
         o.raycast = function (rc, is) {
-          if (boutonEnfoncé > 0) return;
+          if (boutonEnfoncé > 0 || n.__caché) return;
           rayonOriginal(rc, is);
         };
         o.__gardée = true;
       }
+      o.visible = !n.__caché;
       if (!protoN && o.material) protoN = o.material;
       const m = matériau(matsN, protoN, couleurN(n), voiléN(n.id));
       if (m && o.material !== m) o.material = m;
@@ -2415,11 +3107,11 @@ function monter3d() {
     for (const l of data.links) {
       const o = l.__lineObj;
       if (!o) { manque = true; continue; }
-      const visible = propriétésVisibles || !lienDePropriété(l);
-      o.visible = visible;
+      const visible = !lienCaché(l);
+      o.visible = false; // drawn with the others of its colour (cf. grouperLesLignes)
       if (l.__arrowObj) {
         const flèche = l.__arrowObj;
-        flèche.visible = visible && (flèchesVisibles || (!!choisi && !voiléL(l)));
+        flèche.visible = visible && (flèchesVisibles || (!!(choisi || boutsChoisis()) && !voiléL(l)));
         const forme = flèche.geometry;
         if (forme && forme.type === "ConeGeometry" && forme.parameters) {
           // The graph creates identical transformed cones separately for every arrow.
@@ -2433,16 +3125,15 @@ function monter3d() {
         }
       }
       if (!o.__propriétéGardée) {
-        const rayonOriginal = o.raycast.bind(o);
+        o.matrixAutoUpdate = false;
         o.raycast = (rc, is) => {
-          if (propriétésVisibles || !lienDePropriété(l)) rayonOriginal(rc, is);
+          if (!lienCaché(l)) viserLigne(o, l, rc, is);
         };
         o.__propriétéGardée = true;
       }
       if (!protoL && o.material) protoL = o.material;
-      const m = matériau(matsL, protoL, couleurL(l), voiléL(l));
-      if (m && o.material !== m) o.material = m;
     }
+    if (protoL) grouperLesLignes(data.links);
     if (!manque) habitsPosés = habits;
   }
 
@@ -2466,7 +3157,7 @@ function monter3d() {
       const z = 1 - 2 * (((attributsExplosion.length * 73) % 101) + 0.5) / 101;
       const horizontal = Math.sqrt(1 - z * z);
       const distance = (n.r || 4) + 24 + 8 * Math.sqrt(i);
-      attributsExplosion.push({ n, propriété: propriétésParId.get(n.attributs[i][2]),
+      attributsExplosion.push({ n, key: "attribut:" + attributsExplosion.length, propriété: propriétésParId.get(n.attributs[i][2]),
         x: Math.cos(angle) * horizontal * distance,
         y: Math.sin(angle) * horizontal * distance, z: z * distance });
     }
@@ -2491,9 +3182,8 @@ function monter3d() {
      recognised in the click handlers of the library (cf. onNodeClick). */
   let lobesÉcrits = [];
   let lobeSurvolé = null;
-  let propriétésÉcrites = [];
+  let propriétésÉcrites = [], attributsÉcrits = [], nomsÉcrits = [];
   const propriétéSous = (ev, rayon = 8) => {
-    if (!propriétésVisibles) return null;
     const cadre = hote.getBoundingClientRect();
     const x = ev.clientX - cadre.left, y = ev.clientY - cadre.top;
     let meilleure = null, distance = rayon * rayon;
@@ -2534,7 +3224,7 @@ function monter3d() {
       el.appendChild(item.pastille);
       el.appendChild(document.createTextNode(c.text));
     } else {
-      el.className = "nom relation";
+      el.className = c.attribut ? "nom relation attribut" : "nom relation";
       el.textContent = c.text;
     }
     el.style.display = "none";
@@ -2570,7 +3260,7 @@ function monter3d() {
        à ceux du premier plan et l'on ne sait plus lequel est lequel. */
     const opacité = () => Math.max(0.18, Math.min(1, 900 / ou.d));
     const candidats = [];
-    const fondu = lobeNamesAlpha(zoom || 1);
+    const fondu = lobeNamesAlpha(zoom || 1) * rampe(avancement, 0.4, 0.7);
     if (fondu > 0.02) {
       for (const { group, core } of currentLobeCores(true)) {
         if (!lobeNamed(group)) continue;
@@ -2587,10 +3277,10 @@ function monter3d() {
         /* Un nom que la sélection éteint s'en va, il ne pâlit pas : à un
            septième de teinte il ne se lit plus et tient toujours la
            place de celui qu'on cherche. */
-        if (typeof n.x !== "number" || voiléN(n.id)) continue;
+        if (typeof n.x !== "number" || n.__caché || voiléN(n.id)) continue;
         const tier = classTier(n);
         if (!projeter(cam, l, h, n.x, n.y, n.z || 0, ou) || !dedans()) continue;
-        if (tier === 3 && n.r * Math.min(zoom, reculEnsemble / ou.d) < CLASS_NAME_SIZE) continue;
+        if (tier === 3 && n.r * Math.min(zoom, reculEnsemble / ou.d) < CLASS_NAME_SIZE && nbMontrées > PEU_DE_CLASSES) continue;
         /* DR site: the names of the classes a choice lights up stay plain;
            the others pale with the distance, and the far ones are left
            out, so that the names written are those of the classes near. */
@@ -2602,11 +3292,19 @@ function monter3d() {
           x: ou.x, y: ou.y + sous + CHIP_HEIGHT / 2, w: n.id === choisi ? chosenNameWidth(n) : classNameWidth(n), h: CHIP_HEIGHT,
           transform: "translate(-50%," + sous + "px) translate(" + ou.x + "px," + ou.y + "px)", opacity: pâleur });
       }
-      for (const r of liensNommés) {
+      const demandée = !!(choisi || boutsChoisis());
+      const deprès = zoom >= PROPERTY_NAMES_ZOOM && avancement > 0.6;
+      for (const r of demandée || deprès ? liensNommés : []) {
         const a = r.a, b = r.b;
-        // DR site: the names of relations are those of the chosen class only
-        if (!choisi || (!propriétésVisibles && lienDePropriété(r.lien)) ||
-            typeof a.x !== "number" || typeof b.x !== "number" || voiléL(r.lien)) continue;
+        // DR site: the names of what is chosen, else those of the properties near, as in 2D
+        if (typeof a.x !== "number" || typeof b.x !== "number" || lienCaché(r.lien)) continue;
+        if (demandée ? voiléL(r.lien) : !deprès || !lienDePropriété(r.lien) || voiléL(r.lien)) continue;
+        const largeur = largeurDeRelation(r.lien.rel);
+        if (!demandée) {
+          if (!projeter(cam, l, h, a.x, a.y, a.z || 0, ou)) continue;
+          const ax = ou.x, ay = ou.y;
+          if (!projeter(cam, l, h, b.x, b.y, b.z || 0, ou) || Math.hypot(ou.x - ax, ou.y - ay) < largeur + 24) continue;
+        }
         let x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, z = ((a.z || 0) + (b.z || 0)) / 2;
         /* Sur SA courbe quand plusieurs relations relient les deux mêmes
            classes : le milieu d'une Bézier quadratique est à mi-chemin du
@@ -2618,8 +3316,17 @@ function monter3d() {
           else { x -= (r.c * dz) / 2; z += (r.c * dx) / 2; }
         }
         if (!projeter(cam, l, h, x, y, z, ou) || !dedans()) continue;
-        candidats.push({ kind: "relation", key: r.key, text: r.lien.rel, tier: 2, weight: 12,
-          x: ou.x, y: ou.y, w: textWidth(r.lien.rel, LINK_FONT), h: (S.policeLien || 12) + 3, opacity: opacité() });
+        // The far ones are left out, and the nearest come first
+        const pâleur = demandée ? 1 : opacité();
+        if (pâleur < 0.6) continue;
+        candidats.push({ kind: "relation", key: r.key, text: r.lien.rel, tier: demandée ? 2 : 4, weight: 12 * (demandée ? 1 : 900 / ou.d),
+          x: ou.x, y: ou.y, w: largeur, h: RELATION_HEIGHT, opacity: pâleur });
+      }
+      for (const p of avancement > 0.6 ? attributsÉcrits : []) {
+        const demandé = boutsChoisis() ? true : p.n.id === choisi;
+        if (!demandé && (choisi || !deprès || p.d > 1100)) continue;
+        candidats.push({ kind: "relation", key: p.key, text: p.propriété.label, attribut: true, tier: demandé ? 2 : 4,
+          weight: demandé ? 8 : 8 * 900 / p.d, x: p.x, y: p.y + 13, w: largeurDeRelation(p.propriété.label), h: RELATION_HEIGHT, opacity: 1 });
       }
     }
     const { placed: écrits, places } = placeLabels(candidats, écritsAvant, zonesOccupées(), budgetDeNoms(), { w: l, h });
@@ -2647,6 +3354,7 @@ function monter3d() {
       if (item.montré && !places.has(key)) { item.el.style.display = "none"; item.montré = false; }
     }
     écritsAvant = places;
+    nomsÉcrits = écrits;
   }
 
   /* Le produit projection × vue, refait par image : ce que fait
@@ -2667,7 +3375,8 @@ function monter3d() {
 
   function dessinerAttributs(cam, l, h) {
     propriétésÉcrites = [];
-    if (!propriétésVisibles || !afficherAttributs ||
+    attributsÉcrits = [];
+    if (!afficherAttributs || (!attributsMontrés() && naturesMasquées.has("property")) ||
         (!attributsExplosion.length && !liensPropriétés.length)) {
       toileAttributs.hidden = true;
       return;
@@ -2680,16 +3389,16 @@ function monter3d() {
     dessinAttributs.clearRect(0, 0, l, h);
     const départ = { x: 0, y: 0, d: 1 }, arrivée = { x: 0, y: 0, d: 1 };
     const étatExplosion = animation.état();
-    const écart = étatExplosion ? Math.min(1, étatExplosion.elapsed / 2500) : 1;
+    const écart = étatExplosion ? rampe(étatExplosion.elapsed, 0, 3500) : 1;
     for (const éteint of [false, true]) {
       dessinAttributs.globalAlpha = éteint ? 0.12 : 0.6;
       dessinAttributs.strokeStyle = TH.encreLien;
       dessinAttributs.fillStyle = TH.encreLien;
       dessinAttributs.beginPath();
       const points = [];
-      for (const a of attributsExplosion) {
+      for (const a of attributsMontrés() ? attributsExplosion : []) {
         const n = a.n;
-        if (voiléN(n.id) !== éteint ||
+        if (n.__caché || voiléAttribut(a) !== éteint ||
             !projeter(cam, l, h, n.x, n.y, n.z || 0, départ) ||
             !projeter(cam, l, h, n.x + a.x * écart, n.y + a.y * écart,
               (n.z || 0) + a.z * écart, arrivée)) continue;
@@ -2697,7 +3406,9 @@ function monter3d() {
         dessinAttributs.lineTo(arrivée.x, arrivée.y);
         points.push([arrivée.x, arrivée.y]);
         if (!éteint && a.propriété && arrivée.x >= 0 && arrivée.x <= l && arrivée.y >= 0 && arrivée.y <= h) {
-          propriétésÉcrites.push({ x: arrivée.x, y: arrivée.y, propriété: a.propriété });
+          const écrite = { x: arrivée.x, y: arrivée.y, d: arrivée.d, n, propriété: a.propriété, key: a.key };
+          propriétésÉcrites.push(écrite);
+          attributsÉcrits.push(écrite);
         }
       }
       dessinAttributs.stroke();
@@ -2717,7 +3428,7 @@ function monter3d() {
       for (const lien of liensPropriétés) {
         const propriété = propriétésParId.get(lien.propriété);
         const a = lien.source, b = lien.target;
-        if (voiléL(lien) !== éteint ||
+        if (lienCaché(lien) || voiléL(lien) !== éteint ||
             typeof a.x !== "number" || typeof b.x !== "number") continue;
         let x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, z = ((a.z || 0) + (b.z || 0)) / 2;
         if (lien.courbure) {
@@ -2753,21 +3464,20 @@ function monter3d() {
   let vivant = true;
   // DR site: asleep (cf. SLEEP), nothing moves on the screen: the loop waits to be woken up
   let replacerEnAttente = false;
-  function replacer(temps) {
+  function replacer() {
     if (!vivant) return;
     if (endormi) {
       animation.reprendre();
       replacerEnAttente = true;
       return;
     }
-    zoomAuto.avancer(animation.avancer(temps));
     if (épinglés.size) tenirLesÉpingles();
     const cam = g.camera();
     const l = hote.clientWidth, h = hote.clientHeight;
     if (cam) {
       const cible = ctrl && ctrl.target;
       const recul = cible && Math.hypot(cam.position.x - cible.x, cam.position.y - cible.y, cam.position.z - cible.z);
-      const montrerFlèches = !!(recul && reculEnsemble && reculEnsemble / recul >= 1.8);
+      const montrerFlèches = avancement >= 1 && !!(recul && reculEnsemble && reculEnsemble / recul >= 3);
       if (montrerFlèches !== flèchesVisibles) { flèchesVisibles = montrerFlèches; habits++; }
       if (habitsPosés !== habits) habiller();
       cam.updateMatrixWorld();
@@ -2826,7 +3536,7 @@ function monter3d() {
     if (ms && cam0 && ctrl0 && ctrl0.target) {
       const depart = { x: cam0.position.x, y: cam0.position.y, z: cam0.position.z };
       const cibleDepart = { x: ctrl0.target.x, y: ctrl0.target.y, z: ctrl0.target.z };
-      cadrer(0);
+      cadrer(0, facteur);
       const t = g.controls().target;
       const arrivee = { x: cam0.position.x, y: cam0.position.y, z: cam0.position.z };
       const cibleArrivee = { x: t.x, y: t.y, z: t.z };
@@ -2840,7 +3550,7 @@ function monter3d() {
        middle, and the graph opened from a few steps away. The camera aims at
        the middle of the classes, far enough for all of them to fit. */
     const camFit = g.camera();
-    const noeudsFit = g.graphData().nodes.filter((n) => typeof n.x === "number").map(positionFinale);
+    const noeudsFit = g.graphData().nodes.filter((n) => typeof n.x === "number" && !n.__caché).map(positionFinale);
     if (camFit && noeudsFit.length) {
       let cx = 0, cy = 0, cz = 0;
       for (const n of noeudsFit) { cx += n.x; cy += n.y; cz += n.z || 0; }
@@ -2861,7 +3571,7 @@ function monter3d() {
     const cibleEnsemble = g.controls() && g.controls().target;
     if (camEnsemble && cibleEnsemble) {
       reculEnsemble = Math.hypot(camEnsemble.position.x - cibleEnsemble.x,
-        camEnsemble.position.y - cibleEnsemble.y, camEnsemble.position.z - cibleEnsemble.z);
+        camEnsemble.position.y - cibleEnsemble.y, camEnsemble.position.z - cibleEnsemble.z) / facteur;
     }
     /* Le cadrage ne change que la DISTANCE ; on remet la caméra sur l'angle
        sous lequel la vue était regardée. La distance reste celle qu'il vient
@@ -2944,9 +3654,29 @@ function monter3d() {
        de sélection, en revanche, demande de repeindre les matériaux. */
     majÉpingles: () => {},
     rhabiller: () => { habits++; g.backgroundColor(TH.fond); },
-    majPropriétés: () => {
-      habits++;
-      if (!propriétésVisibles) toileAttributs.hidden = true;
+    // DR site: for the exports, as in 2D; the image is the scene, the markers and the names over it
+    versÉcran: (n) => {
+      const cam = g.camera(), h = hote.clientHeight;
+      const p = { x: 0, y: 0, d: 1 };
+      if (typeof n.x !== "number" || !projeter(cam, hote.clientWidth, h, n.x, n.y, n.z || 0, p)) return null;
+      const pxParUnite = h / (2 * Math.tan(((cam.fov || 50) * Math.PI) / 360));
+      return { x: p.x, y: p.y, r: Math.max(0.5, (n.r * pxParUnite) / p.d) };
+    },
+    noms: () => nomsÉcrits,
+    image: () => {
+      const l = hote.clientWidth, h = hote.clientHeight;
+      g.renderer().render(g.scene(), g.camera());
+      const scène = g.renderer().domElement;
+      const image = document.createElement("canvas");
+      const échelle = scène.width / l;
+      image.width = scène.width;
+      image.height = scène.height;
+      const ctx = image.getContext("2d");
+      ctx.drawImage(scène, 0, 0);
+      ctx.scale(échelle, échelle);
+      if (!toileAttributs.hidden) ctx.drawImage(toileAttributs, 0, 0, l, h);
+      peindreLesNoms(ctx, nomsÉcrits.map((c) => Object.assign({}, c, { gx: c.x - c.dx, gy: c.y - c.dy })), 1);
+      return image;
     },
     viser: (n) => {
       const cam = g.camera();
@@ -2963,12 +3693,10 @@ function monter3d() {
     ouverture: () => {
       setTimeout(() => {
         if (!vivant) return;
-        const distance = DISTANCE_INITIALE_3D * (mouvementRéduit.matches ? 1.3 : 1);
-        commencerExplosion();
-        cadrer(0, distance);
+        commencerExplosion(true);
       }, 60);
     },
-    explosion: commencerExplosion,
+    explosion: () => commencerExplosion(false),
     animationEnCours: () => !!animation.état(),
     libérerPourInteragir: animation.retirer,
     // DR site: the names and the rings follow the graph again when it wakes up
@@ -3053,6 +3781,10 @@ function ouvrirLaVue(m) {
   else setTimeout(() => vue.g.zoomToFit(0, 46), 0);
   // DR site: a chosen class, lobe or module stays framed in the other view.
   if (choisi) setTimeout(() => frameChoisi(600), 450);
+  else if (boutsChoisis()) {
+    const bouts = boutsChoisis();
+    setTimeout(() => { if (vue) vue.frameNodes((n) => bouts.has(n.id), 600, freeMargins()); }, 450);
+  }
   else if (selectedGroup) {
     const groupe = selectedGroup;
     setTimeout(() => frameGroup(600), 450);
@@ -3068,7 +3800,8 @@ function ouvrirLaVue(m) {
   for (const b of document.querySelectorAll("#vues button")) {
     b.classList.toggle("actif", b.dataset.v === m);
   }
-  boutonExplosion.hidden = mouvementRéduit.matches;
+  // Asked for by a click, it is played even when the system asks for less motion
+  boutonExplosion.hidden = false;
   document.getElementById("proprietes").hidden = false;
   const aideDuMode = dire(m === "3d" ? "help3d" : "help2d");
   document.getElementById("aide").textContent = aideDuMode;
@@ -3094,18 +3827,11 @@ document.getElementById("recadrer").addEventListener("click", () => {
 const ZOOM_PAS = 1.6;
 document.getElementById("zoom-plus").addEventListener("click", () => { if (vue && vue.zoomer) vue.zoomer(ZOOM_PAS); });
 document.getElementById("zoom-moins").addEventListener("click", () => { if (vue && vue.zoomer) vue.zoomer(1 / ZOOM_PAS); });
-const boutonPropriétés = document.getElementById("proprietes");
-boutonPropriétés.addEventListener("click", () => {
-  propriétésVisibles = !propriétésVisibles;
-  boutonPropriétés.setAttribute("aria-pressed", String(propriétésVisibles));
-  boutonPropriétés.textContent = "Properties: " + (propriétésVisibles ? "on" : "off");
-  if (vue && vue.majPropriétés) vue.majPropriétés();
-  réveiller();
+boutonExplosion.addEventListener("click", () => {
+  mettreEnPause(false);
+  if (vue && vue.explosion) vue.explosion();
 });
-boutonExplosion.addEventListener("click", () => { if (vue && vue.explosion) vue.explosion(); });
-mouvementRéduit.addEventListener("change", () => {
-  boutonExplosion.hidden = mouvementRéduit.matches;
-});
+boutonPause.addEventListener("click", () => mettreEnPause(!enPause));
 const ro = new ResizeObserver(() => {
   if (!vue) return;
   vue.g.width(hote.clientWidth);
@@ -3164,7 +3890,7 @@ function réveiller() {
 setInterval(() => {
   const maintenant = performance.now();
   if (sommeil.inactif || maintenant - dernierGeste < SOMMEIL_MS || maintenant < energieJusqua ||
-      (vue && vue.animationEnCours && vue.animationEnCours())) return;
+      (!enPause && vue && vue.animationEnCours && vue.animationEnCours())) return;
   sommeil.inactif = true;
   appliquerLeSommeil();
 }, 1000);
@@ -3186,13 +3912,13 @@ new IntersectionObserver((entrées) => {
 
    The address names the class, lobe or module that is open, and the view
    when it is not the usual one: explore.html#lobe=Cloud, #module=AT,
-   #class=dr:Product, …&view=2d. A view of the graph can thus be shared,
+   #class=dr:Product, #property=<IRI>, …&view=2d. A view of the graph can thus be shared,
    and other pages can link to it (lobes.html does). In the frame of
    explore.html, the page sends its address to the website's page, which
    shows it in its own; and the website's page sends a new address
    typed by the reader to this one. =================================== */
-// The usual view: 3D, or 2D on touch screens, where it is lighter and easier to handle (as in viewer.html)
-const modeParDéfaut = window.matchMedia("(pointer: coarse)").matches ? "2d" : "3d";
+// The usual view, the lightest and the easiest to read (as in viewer.html)
+const modeParDéfaut = "2d";
 const enCadre = window.parent !== window;
 let adresseÉcrite = null;
 
@@ -3219,14 +3945,17 @@ function trouverGroupe(type, nom) {
 function appliquerLAdresse(adresse, auDépart) {
   const a = lireLAdresse(adresse);
   const classe = a.class ? parId.get(a.class) || S.noeuds.find((n) => n.curie === a.class) : null;
+  const propriété = a.property ? propriétésParId.get(a.property) : null;
   const groupe = trouverGroupe("lobe", a.lobe) || trouverGroupe("module", a.module);
   // At the start the view of the address is already the one opening (cf. DR_VIEW)
   if (!auDépart && (a.view === "2d" || a.view === "3d")) basculer(a.view);
   if (classe) {
     if (choisi !== classe.id) { montrerFiche(classe.id); frameChoisi(700); }
+  } else if (propriété) {
+    if (propriétéChoisie !== propriété) montrerPropriété(propriété, true);
   } else if (groupe) {
-    if (selectedGroup !== groupe || choisi) selectGroup(groupe);
-  } else if (!auDépart && (choisi || selectedGroup)) {
+    if (selectedGroup !== groupe || choisi || propriétéChoisie) selectGroup(groupe);
+  } else if (!auDépart && (choisi || propriétéChoisie || selectedGroup)) {
     selectGroup(null);
   }
 }
@@ -3237,6 +3966,7 @@ function adresseDuChoix() {
     const n = parId.get(choisi);
     return "class=" + encoder(n.curie || n.id);
   }
+  if (propriétéChoisie) return "property=" + encoder(propriétéChoisie.id);
   if (selectedGroup) return selectedGroup.type + "=" + encoder(selectedGroup.name.replace(/ /g, "_"));
   return "";
 }
@@ -3246,6 +3976,10 @@ function nomDeLAdresse(adresse) {
   if (a.class) {
     const classe = parId.get(a.class) || S.noeuds.find((n) => n.curie === a.class);
     return classe ? classe.label : null;
+  }
+  if (a.property) {
+    const propriété = propriétésParId.get(a.property);
+    return propriété ? propriété.label : null;
   }
   const groupe = trouverGroupe("lobe", a.lobe) || trouverGroupe("module", a.module);
   return groupe ? groupe.name : null;

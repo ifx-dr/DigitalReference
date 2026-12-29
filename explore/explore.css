@@ -1,8 +1,8 @@
 /* Graph of the Explore page (explore/viewer.html, shown in a frame of explore.html).
    The styles of the page exported by the Digital Reference Observatory,
    then, at the end, what the website adds ("DR site"). */
-:root { --fond: rgb(255, 255, 255); --encre: #52514e; --encre-lien: #5b7ca6; --halo: rgba(249,249,247,0.95); --trait: #5b7ca655; --trait-leger: #5b7ca644; --survol: #5b7ca622; --ombre: rgba(0,0,0,0.14); --puce: rgba(255,255,255,0.88); --ombre-puce: rgba(0,0,0,0.16); color-scheme: light; }
-:root[data-theme="2"] { --fond: #0d0d0d; --encre: #c3c2b7; --encre-lien: #8fa8c8; --halo: rgba(13,13,13,0.92); --trait: #8fa8c855; --trait-leger: #8fa8c844; --survol: #8fa8c822; --ombre: rgba(0,0,0,0.55); --puce: rgba(24,24,24,0.86); --ombre-puce: rgba(0,0,0,0.6); color-scheme: dark; }
+:root { --fond: rgb(255, 255, 255); --encre: #52514e; --encre-lien: #5b7ca6; --halo: rgba(249,249,247,0.95); --trait: #5b7ca655; --trait-leger: #5b7ca644; --survol: #5b7ca622; --ombre: rgba(0,0,0,0.14); --puce: rgba(255,255,255,0.88); --ombre-puce: rgba(0,0,0,0.16); --fond-relation: rgba(223,234,247,0.94); --fond-attribut: rgba(251,240,210,0.94); color-scheme: light; }
+:root[data-theme="2"] { --fond: #0d0d0d; --encre: #c3c2b7; --encre-lien: #8fa8c8; --halo: rgba(13,13,13,0.92); --trait: #8fa8c855; --trait-leger: #8fa8c844; --survol: #8fa8c822; --ombre: rgba(0,0,0,0.55); --puce: rgba(24,24,24,0.86); --ombre-puce: rgba(0,0,0,0.6); --fond-relation: rgba(31,48,73,0.94); --fond-attribut: rgba(59,48,21,0.94); color-scheme: dark; }
 html, body { margin: 0; height: 100%; background: var(--fond); }
 body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--encre); }
 #cadre { position: relative; width: 100%; height: 100%; overflow: hidden; background: var(--fond); }
@@ -20,10 +20,11 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
 #noms .nom .pastille { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; }
 #noms .nom.choisi { font-size: 13.5px; font-weight: 700; box-shadow: 0 0 0 1.5px var(--encre), 0 2px 6px var(--ombre-puce); }
 #noms .nom.relation {
-  display: block; height: auto; padding: 0; border-radius: 0; background: none; box-shadow: none;
-  font-size: 12px; color: var(--encre-lien);
-  text-shadow: 0 0 3px var(--halo), 0 0 3px var(--halo), 0 0 3px var(--halo);
+  /* DR site: a flat label, blue for a relation and yellow for a datatype property, as in 2D */
+  height: 17px; padding: 0 5px; border-radius: 3px; box-shadow: none;
+  font-size: 12px; background: var(--fond-relation);
 }
+#noms .nom.relation.attribut { background: var(--fond-attribut); }
 /* L'anneau de la classe ouverte, et ceux — orange et pointillés — de
    ce qui est retenu : les deux ne doivent pas se confondre. */
 #noms .anneau {
@@ -39,7 +40,7 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
   font-size: 12px; color: var(--encre-lien); pointer-events: none;
 }
 #pied > * { flex: 0 0 auto; }
-#pied > span:first-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#pied > #compte { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #pied b { color: var(--encre); font-weight: 600; }
 #aide {
   flex: 1 1 auto; min-width: 0; text-align: right;
@@ -345,3 +346,55 @@ body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: var
   background: transparent; border: 0; cursor: pointer;
 }
 #fiche .plus:hover { text-decoration: underline; }
+
+/* ---- The legend, whose lines are the filters ---- */
+#legende { width: 244px; box-sizing: border-box; }
+#legende-corps { padding: 0 6px 8px; }
+#legende button.ligne {
+  width: 100%; padding: 3px 4px; border: 0; border-radius: 6px; text-align: left;
+  font: inherit; color: inherit; background: transparent; cursor: pointer;
+}
+#legende button.ligne:hover { background: var(--survol); }
+#legende button.ligne[aria-pressed="false"] { opacity: 0.45; }
+#legende button.ligne[aria-pressed="false"] .l-nom { text-decoration: line-through; }
+#legende .l-nom { flex: 1 1 auto; }
+#legende .g-nb { opacity: 0.6; font-variant-numeric: tabular-nums; }
+#legende button:focus-visible, #compte:focus-visible { outline: 2px solid var(--encre-lien); outline-offset: -2px; }
+#filtre-relations { margin: 6px 4px 0; padding-top: 6px; border-top: 1px solid var(--trait-leger); }
+#filtre-relations label { display: block; }
+#filtre-relations input { display: block; width: 100%; margin: 4px 0 0; accent-color: var(--encre-lien); cursor: pointer; }
+#filtres-zero {
+  margin: 6px 4px 0; padding: 0; border: 0; background: transparent; cursor: pointer;
+  font: inherit; color: var(--encre-lien); text-decoration: underline;
+}
+#filtres-zero[hidden] { display: none; }
+
+/* The name and the size of the ontology open its card */
+#compte {
+  pointer-events: auto; cursor: pointer; margin: 0; padding: 0; border: 0; background: transparent;
+  font: inherit; color: inherit; text-align: left;
+}
+#compte:hover { text-decoration: underline; }
+#fiche .exports { margin-top: 0; gap: 6px; }
+#fiche a.epingler { text-decoration: none; }
+#fiche .synonymes { margin: 4px 0 0; font-style: italic; opacity: 0.8; }
+#fiche .info { margin: 0 0 4px; overflow-wrap: anywhere; }
+#fiche .info b { font-weight: 600; }
+#fiche .valeur { padding: 2px 0; overflow-wrap: anywhere; }
+#fiche p.coupe { margin-top: 8px; }
+
+/* Over something that can be clicked (2D) */
+#toile.visable canvas { cursor: pointer; }
+#zoom #pause[aria-pressed="true"] { background: var(--encre-lien); color: var(--fond); }
+#pause .p-reprise, #pause[aria-pressed="true"] .p-pause { display: none; }
+#pause[aria-pressed="true"] .p-reprise { display: block; }
+#resultats .r-tous { justify-content: center; margin-top: 3px; border-top: 1px solid var(--trait-leger); color: var(--encre-lien); }
+
+/* The list of lobes ends above the legend, which is taller with its filters */
+@media (min-height: 561px) and (min-width: 641px) { #groupes { max-height: calc(100% - 330px); } }
+
+/* The bar at the bottom stays readable over the graph */
+#pied > #compte, #aide:not(:empty), #epingles { padding: 3px 8px; border-radius: 999px; background: var(--puce); }
+#pied > #compte { margin-left: -8px; }
+#aide { flex: 0 1 auto; margin-left: auto; margin-right: -8px; }
+#plein, #theme, #proprietes, #liberer, #vues { background: var(--fond); }

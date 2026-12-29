@@ -7,10 +7,9 @@
     <!-- The graph of the Explore page, which ../explore.html shows in a frame so that the styles of the site and of the graph stay apart -->
     <link rel="stylesheet" href="explore.css">
     <script>
-        /* The first view: the one the address asks for (…#view=2d), else 3D, or 2D on touch screens where it is
-           lighter. Only its library starts downloading with the page; explore.js loads the other one if needed. */
-        window.DR_VIEW = (/[#&]view=(2d|3d)\b/.exec(location.hash) || [])[1] ||
-            (matchMedia("(pointer: coarse)").matches ? "2d" : "3d");
+        /* The first view: the one the address asks for (…#view=3d), else 2D, the lightest. Only its library
+           starts downloading with the page; explore.js loads the other one if needed. */
+        window.DR_VIEW = (/[#&]view=(2d|3d)\b/.exec(location.hash) || [])[1] || "2d";
         document.head.appendChild(Object.assign(document.createElement("link"), {
             rel: "preload", as: "script", href: "vendor/" + (DR_VIEW === "2d" ? "" : "3d-") + "force-graph.min.js",
         }));
@@ -35,8 +34,15 @@
             </div>
         </section>
         <div id="legende" hidden>
-            <button id="legende-tete" type="button"><span class="fleche">▾</span> Legend</button>
-            <div id="legende-corps"></div>
+            <button id="legende-tete" type="button" aria-expanded="true" aria-controls="legende-corps"><span class="fleche">▾</span> Legend &amp; filters</button>
+            <div id="legende-corps">
+                <div id="legende-lignes" role="group" aria-label="Relations shown"></div>
+                <div id="filtre-relations">
+                    <label for="relations-min" id="relations-min-dit"></label>
+                    <input id="relations-min" type="range" min="0" value="0" title="Leave out the classes with few relations">
+                </div>
+                <button id="filtres-zero" type="button" hidden>Show everything</button>
+            </div>
         </div>
         <aside id="fiche" hidden>
             <button id="fiche-x" type="button" aria-label="Close">✕</button>
@@ -49,13 +55,17 @@
             <button id="recadrer" type="button" title="Fit to screen" aria-label="Fit to screen">
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>
             </button>
+            <button id="pause" type="button" title="Pause the movement" aria-label="Pause the movement" aria-pressed="false">
+                <svg class="p-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3v10M10.5 3v10"/></svg>
+                <svg class="p-reprise" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3l8 5-8 5z"/></svg>
+            </button>
             <button id="explosion" type="button" title="Replay explosion" aria-label="Replay explosion" hidden>
                 <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 6A5.7 5.7 0 1 0 14 8.5M13.5 2.5V6H10"/></svg>
             </button>
         </div>
         <div id="astuce" role="note"></div>
         <div id="pied">
-            <span id="compte"><b>Digital Reference</b></span>
+            <button id="compte" type="button" title="About this ontology: statistics, metadata, downloads"><b>Digital Reference</b></button>
             <span id="vues">
                 <button type="button" data-v="2d">2D</button><button type="button" data-v="3d">3D</button>
             </span>
